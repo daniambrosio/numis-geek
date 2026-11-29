@@ -4,7 +4,7 @@ import {
   LayoutDashboard, TrendingUp, Compass, LineChart, ArrowDownUp, Coins, Wallet,
   CreditCard, FileText, ArrowLeftRight, Target, Building2, Layers, ScrollText, ShieldCheck,
   ChevronDown, Search, Plus, Sun, Moon, Monitor, Eye, EyeOff,
-  Plug, DollarSign, Sparkles, ClipboardCheck, Sigma, BookUser, CalendarClock,
+  Plug, DollarSign, Sparkles, ClipboardCheck, Sigma, BookUser, CalendarClock, Inbox,
 } from 'lucide-react'
 import { getTheme, applyTheme, type Theme } from '../lib/theme'
 import { getPrivacy, togglePrivacy } from '../lib/privacy'
@@ -13,6 +13,8 @@ import { clearToken, jwtMatchesMe, type UserOut } from '../lib/api'
 import { resetFiLogos } from '../lib/fiLogos'
 import { useInReviewSnapshot } from '../lib/useInReviewSnapshot'
 import { useCardCounts } from '../lib/useCardCounts'
+import { useInboxCount } from '../lib/filesInbox'
+import GlobalPasteToInbox from './GlobalPasteToInbox'
 import PriceRefresh from './PriceRefresh'
 import VersionMismatchBanner from './VersionMismatchBanner'
 
@@ -42,6 +44,8 @@ type NavEntry = NavItem | NavSection
 const NAV: NavEntry[] = [
   { kind: 'section', label: 'Workspace' },
   { kind: 'item', label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  // Spec 86 — caixa de entrada única de arquivos.
+  { kind: 'item', label: 'Arquivos', href: '/files', icon: Inbox },
 
   { kind: 'section', label: 'Investimentos' },
   { kind: 'item', label: 'Patrimônio', href: '/portfolio', icon: TrendingUp },
@@ -138,6 +142,7 @@ export default function AppLayout({ user, children }: Props) {
   const novoDefault = defaultNovoItem(location.pathname)
   const inReview = useInReviewSnapshot()
   const cardCounts = useCardCounts()
+  const inboxCount = useInboxCount()
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -244,6 +249,7 @@ export default function AppLayout({ user, children }: Props) {
             const Icon = n.icon
             const count = n.href === '/credit-cards' ? cardCounts?.cards
               : n.href === '/invoices' ? cardCounts?.invoices
+              : n.href === '/files' ? (inboxCount ? inboxCount : undefined)
               : undefined
             return (
               <Link
@@ -471,6 +477,7 @@ export default function AppLayout({ user, children }: Props) {
           {children}
         </main>
       </div>
+      <GlobalPasteToInbox user={user} />
     </div>
   )
 }

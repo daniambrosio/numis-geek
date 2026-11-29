@@ -91,6 +91,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     let message: string
     if (typeof detail === 'string') {
       message = detail
+    } else if (detail && typeof detail === 'object' && typeof (detail as { message?: unknown }).message === 'string') {
+      // Spec 86 — 409 estruturado {message, dependents}.
+      message = (detail as { message: string }).message
     } else if (Array.isArray(detail) && detail.length > 0) {
       // FastAPI 422: array of {loc, msg, type, ...}
       message = detail
@@ -113,10 +116,53 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     // Spec 55 — anexa request_id pra rastrear no audit_log + logs.
     const rid = res.headers.get('X-Request-ID')
     if (rid) message = `${message} [req:${rid}]`
-    throw new Error(message)
+    throw new ApiError(message, res.status, detail)
   }
   if (res.status === 204) return undefined as T
   return res.json()
+}
+
+/** Erro de API com status e `detail` cru (ex.: 409 com lista de dependentes). */
+export class ApiError extends Error {
+  status: number
+  detail: unknown
+  constructor(message: string, status: number, detail: unknown) {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+/** Spec 86 — upload multipart pro /files (com ou sem destino). */
+async function uploadFileRequest(file: File, opts: UploadFileOptions = {}): Promise<FileOut> {
+  const token = getToken()
+  const form = new FormData()
+  if (opts.target) {
+    form.append('target_type', opts.target.type)
+    form.append('target_id', opts.target.id)
+    if (opts.target.institution_id) form.append('institution_id', opts.target.institution_id)
+    if (opts.target.purpose) form.append('purpose', opts.target.purpose)
+  }
+  if (opts.doc_type) form.append('doc_type', opts.doc_type)
+  if (opts.workspace_id) form.append('workspace_id', opts.workspace_id)
+  form.append('file', file, file.name || 'colado.png')
+  let res: Response
+  try {
+    res = await fetch(`${BASE}/files`, {
+      method: 'POST',
+      body: form,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+  } catch {
+    throw new Error('Não foi possível conectar ao servidor. Verifique se o backend está rodando.')
+  }
+  if (!res.ok) {
+    let detail: unknown = null
+    try { detail = (await res.json() as { detail?: unknown })?.detail ?? null } catch { /* not JSON */ }
+    const message = typeof detail === 'string' ? detail : `HTTP ${res.status} ${res.statusText}`
+    throw new ApiError(message, res.status, detail)
+  }
+  return res.json() as Promise<FileOut>
 }
 
 export interface UserOut {
@@ -1797,8 +1843,50 @@ export const api = {
     }
     return res.json() as Promise<AttachmentOut>
   },
-  deleteAttachment: (id: string) =>
-    request<void>(`/attachments/${id}`, { method: 'DELETE' }),
+  /** Sem `source`, apaga o arquivo. Com `source` (spec 86), se o arquivo
+   *  também está ligado a outro lugar, só remove o vínculo com este dono. */
+  deleteAttachment: (id: string, source?: { source_type: AttachmentSourceType; source_id: string }) =>
+    request<void>(
+      `/attachments/${id}${source ? `?${new URLSearchParams(source)}` : ''}`,
+      { method: 'DELETE' },
+    ),
+
+  // ── Files (Spec 86) ──────────────────────────────────────────────────────
+  uploadFile: (file: File, opts?: UploadFileOptions) => uploadFileRequest(file, opts),
+  listFiles: (params: ListFilesParams = {}) => {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '' && v !== false) qs.set(k, String(v))
+    }
+    const q = qs.toString()
+    return request<FileOut[]>(`/files${q ? `?${q}` : ''}`)
+  },
+  filesInboxCount: () => request<{ count: number }>('/files/inbox-count'),
+  getFile: (id: string) => request<FileOut>(`/files/${id}`),
+  patchFile: (id: string, body: { doc_type?: FileDocType | null; filename?: string }) =>
+    request<FileOut>(`/files/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  classifyFile: (id: string) => request<FileOut>(`/files/${id}/classify`, { method: 'POST' }),
+  linkFile: (id: string, target: FileTarget) =>
+    request<FileOut>(`/files/${id}/links`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target_type: target.type, target_id: target.id,
+        institution_id: target.institution_id ?? null, purpose: target.purpose ?? null,
+      }),
+    }),
+  unlinkFile: (id: string, linkId: string) =>
+    request<FileOut>(`/files/${id}/links/${linkId}`, { method: 'DELETE' }),
+  routeFile: (id: string, target: FileTarget, doc_type?: FileDocType | null) =>
+    request<RouteFileOut>(`/files/${id}/route`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target_type: target.type, target_id: target.id,
+        institution_id: target.institution_id ?? null, purpose: target.purpose ?? null,
+        doc_type: doc_type ?? null,
+      }),
+    }),
+  deleteFile: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
+  fileDependents: (id: string) => request<FileDependent[]>(`/files/${id}/dependents`),
 
   // ── Extractions (Spec 38) ─────────────────────────────────────────────
   createExtraction: (body: CreateExtractionBody) =>
@@ -2475,7 +2563,9 @@ export interface BulkExtractionJobSummary {
 }
 
 // ── Attachments (Spec 19) ────────────────────────────────────────────────────
-export type AttachmentSourceType = 'asset' | 'movement' | 'distribution' | 'snapshot' | 'snapshot_item' | 'transaction'
+export type AttachmentSourceType =
+  | 'asset' | 'movement' | 'distribution' | 'snapshot' | 'snapshot_item' | 'transaction'
+  | 'account' | 'credit_card_account'
 export type AttachmentKind = 'image' | 'pdf' | 'csv' | 'other'
 
 export interface AttachmentOut {
@@ -2493,6 +2583,103 @@ export interface AttachmentOut {
   // 2026-09-05 — slot de origem de anexos de SNAPSHOT (bloco por FI).
   institution_id?: string | null
   purpose?: 'positions' | 'income' | null
+}
+
+// ── Files (Spec 86) ──────────────────────────────────────────────────────────
+
+export type FileDocType =
+  | 'BROKER_POSITION' | 'BROKER_INCOME' | 'TRADE_NOTE' | 'BANK_STATEMENT'
+  | 'CARD_INVOICE' | 'RECEIPT' | 'PAYSLIP' | 'PRICE_SCREENSHOT' | 'OTHER'
+
+export interface FileTarget {
+  type: AttachmentSourceType
+  id: string
+  institution_id?: string | null
+  purpose?: 'positions' | 'income' | null
+}
+
+export interface UploadFileOptions {
+  target?: FileTarget
+  doc_type?: FileDocType
+  workspace_id?: string
+}
+
+export interface ListFilesParams {
+  inbox?: boolean
+  doc_type?: FileDocType | ''
+  institution_id?: string
+  q?: string
+  target_type?: AttachmentSourceType
+  target_id?: string
+  limit?: number
+}
+
+export interface FileLinkOut {
+  id: string
+  target_type: AttachmentSourceType
+  target_id: string
+  institution_id: string | null
+  purpose: 'positions' | 'income' | null
+  label: string
+  route: string | null
+  created_at: string
+}
+
+export interface FileClassification {
+  doc_type: FileDocType
+  institution_id: string | null
+  account_id: string | null
+  credit_card_account_id: string | null
+  period_start: string | null
+  period_end: string | null
+  confidence: number
+  summary: string
+}
+
+export interface FileJobOut {
+  id: string
+  status: ExtractionStatus
+  source_hint: string
+  created_at: string | null
+  snapshot_id: string | null
+  checking_account_id: string | null
+  credit_card_account_id: string | null
+}
+
+export interface FileOut {
+  id: string
+  workspace_id: string
+  filename: string
+  kind: AttachmentKind
+  mime_type: string
+  size_bytes: number
+  uploaded_at: string
+  uploaded_by: string | null
+  doc_type: FileDocType | null
+  classification: FileClassification | null
+  classified_at: string | null
+  in_inbox: boolean
+  links: FileLinkOut[]
+  jobs: FileJobOut[]
+  duplicate?: boolean
+}
+
+export interface RouteFileOut {
+  file: FileOut
+  job_id: string | null
+  job_status: ExtractionStatus | null
+  next_route: string | null
+}
+
+export interface FileDependent {
+  kind: string
+  id: string
+  label: string
+  status: string | null
+  snapshot_id?: string
+  transactions?: number
+  account_id?: string | null
+  credit_card_account_id?: string | null
 }
 
 // ── Portfolio (Spec 20) ──────────────────────────────────────────────────────

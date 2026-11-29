@@ -692,7 +692,7 @@ def test_writes_are_audited(client, seed):
 
 
 def test_attachment_source_type_transaction_is_wired():
-    from numis_geek.api.routes.attachments import _SOURCE_MODEL
+    from numis_geek.services.files import TARGET_MODEL as _SOURCE_MODEL
     from numis_geek.models.attachment import AttachmentSourceType
     assert _SOURCE_MODEL[AttachmentSourceType.TRANSACTION] is Transaction
 

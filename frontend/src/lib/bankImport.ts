@@ -1,6 +1,6 @@
 /* Spec 71 — estado do fluxo de import (extrato/fatura) + helpers puros da
  * revisão. Fica fora dos componentes (react-refresh/only-export-components). */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import {
   api, type BankImportAction, type BankImportDecision, type BankImportResult, type BankImportRow,
@@ -82,7 +82,6 @@ export function useBankImport(kind: 'account' | 'card', sourceId: string | undef
   const [importing, setImporting] = useState(false)
   const [reviewing, setReviewing] = useState<StatementImportOut | null>(null)
   const [history, setHistory] = useState<StatementImportOut[]>([])
-  const inputRef = useRef<HTMLInputElement>(null)
 
   const reloadHistory = useCallback(() => {
     if (!sourceId) return Promise.resolve()
@@ -108,13 +107,10 @@ export function useBankImport(kind: 'account' | 'card', sourceId: string | undef
     }
   }
 
-  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0]
-    e.target.value = ''
-    if (f) void upload(f)
+  return {
+    importing, reviewing, setReviewing, history, reloadHistory,
+    upload: (f: File) => { void upload(f) },
   }
-
-  return { importing, reviewing, setReviewing, history, reloadHistory, inputRef, onPick }
 }
 
 /** "US$ 25,00 × 5,4321" — valor original de uma linha em outra moeda,

@@ -492,8 +492,8 @@ def test_bulk_extract_per_fi_creates_scoped_job(client, seed):
     db = TestSession()
     try:
         att = db.get(Attachment, att_id)
-        assert att.institution_id == seed["fi_xp_id"]
-        assert att.purpose == AttachmentPurpose.POSITIONS
+        assert att.links[0].institution_id == seed["fi_xp_id"]
+        assert att.links[0].purpose == AttachmentPurpose.POSITIONS
     finally:
         db.close()
 

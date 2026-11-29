@@ -6,6 +6,7 @@ import {
   type ExtractionJobOut, type ExtractionSourceHint, type SnapshotPendencyOut,
 } from '../lib/api'
 import { useEscapeKey } from '../lib/useEscapeKey'
+import { useFileIntake } from '../lib/useFileIntake'
 import ConfidencePill from './ConfidencePill'
 
 type Stage = 'pick' | 'uploading' | 'review' | 'applied'
@@ -217,22 +218,7 @@ function PickStage({
         <label className="block text-[10px] uppercase tracking-wider font-semibold text-gray-500 dark:text-gray-400 mb-1.5">
           Arquivo (PNG, JPG, WEBP, PDF, CSV — máx 10 MB)
         </label>
-        <label
-          className="flex items-center justify-center gap-2 px-3 py-6 rounded-lg border-2 border-dashed border-gray-200 dark:border-gray-700 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-900/10 cursor-pointer transition-colors"
-          data-testid="extraction-dropzone"
-        >
-          <input
-            type="file"
-            accept={ACCEPTED_MIME}
-            onChange={e => setFile(e.target.files?.[0] ?? null)}
-            className="hidden"
-            data-testid="extraction-file-input"
-          />
-          <Upload className="w-4 h-4 text-gray-400" />
-          <span className="text-[12px] text-gray-600 dark:text-gray-300">
-            {file ? file.name : 'Clique ou arraste para selecionar'}
-          </span>
-        </label>
+        <FileZone file={file} setFile={setFile} />
       </div>
 
       {error && (
@@ -240,6 +226,39 @@ function PickStage({
           {error}
         </div>
       )}
+    </div>
+  )
+}
+
+
+/** Spec 86 — mesma zona de entrada do resto do app: clique, arraste ou
+ *  hover + ⌘V com um print. */
+function FileZone({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
+  const {
+    zoneRef: intakeZoneRef, inputRef: intakeInputRef, inputAttrs: intakeInputAttrs,
+    dropProps: intakeDropProps, open: intakeOpen, dragging: intakeDragging, flash: intakeFlash,
+  } = useFileIntake({
+    onFiles: files => setFile(files[0] ?? null),
+    accept: ACCEPTED_MIME,
+    multiple: false,
+  })
+  return (
+    <div
+      ref={intakeZoneRef}
+      {...intakeDropProps}
+      onClick={intakeOpen}
+      className={`flex items-center justify-center gap-2 px-3 py-6 rounded-lg border-2 border-dashed cursor-pointer transition-colors ${
+        intakeDragging || intakeFlash
+          ? 'border-indigo-500 bg-indigo-50/40 dark:bg-indigo-900/10'
+          : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-900/10'
+      }`}
+      data-testid="extraction-dropzone"
+    >
+      <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="extraction-file-input" />
+      <Upload className="w-4 h-4 text-gray-400" />
+      <span className="text-[12px] text-gray-600 dark:text-gray-300">
+        {file ? file.name : <>Clique, arraste ou passe o mouse e cole com <kbd className="px-1 rounded bg-gray-200 dark:bg-gray-800 text-[10px] font-mono">⌘V</kbd></>}
+      </span>
     </div>
   )
 }

@@ -17,6 +17,7 @@ from numis_geek.api.routes import (
     asset_movements,
     assets,
     attachments,
+    files,
     audit,
     auth,
     backup,
@@ -93,6 +94,7 @@ app.include_router(corporate_actions.router, prefix="/api")
 app.include_router(snapshots.router, prefix="/api")
 app.include_router(options.router, prefix="/api")
 app.include_router(attachments.router, prefix="/api")
+app.include_router(files.router, prefix="/api")
 app.include_router(portfolio.router, prefix="/api")
 app.include_router(prices.router, prefix="/api")
 app.include_router(backup.router, prefix="/api")

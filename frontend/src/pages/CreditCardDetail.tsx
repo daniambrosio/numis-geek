@@ -208,7 +208,7 @@ export default function CreditCardDetail() {
                 </div>
                 <div className="flex items-center gap-2">
                   <ImportButton label="Importar fatura" importing={imports.importing}
-                    inputRef={imports.inputRef} onPick={imports.onPick} />
+                    onFile={imports.upload} />
                   <button onClick={() => openComposer()} className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
                     <Plus className="w-3.5 h-3.5" /> Lançamento
                   </button>

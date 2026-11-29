@@ -13,12 +13,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Download, Trash2, Paperclip, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon, Loader2 } from 'lucide-react'
 
 import { api, type AttachmentOut, type AttachmentSourceType, getToken } from '../lib/api'
-import { filesFromClipboard, usePasteFiles } from '../lib/usePasteFiles'
+import { filesFromClipboard } from '../lib/usePasteFiles'
+import { useFileIntake } from '../lib/useFileIntake'
 
 const ALLOWED_MIME = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/csv',
 ])
 const MAX_BYTES = 10 * 1024 * 1024
+const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,text/csv'
 
 type AttachmentKind = 'image' | 'pdf' | 'csv' | 'other'
 
@@ -95,14 +97,12 @@ export default function NotesAttachmentsCard({
 }: Props) {
   const [localNotes, setLocalNotes] = useState(notes)
   const [savingNotes, setSavingNotes] = useState(false)
-  const [dragActive, setDragActive] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [inFlight, setInFlight] = useState<UploadGhost[]>([])
   const [pasteFlash, setPasteFlash] = useState(false)
   /** IDs of attachments currently being deleted — shown with a spinner
    *  + reduced opacity so the user gets immediate visual feedback. */
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set())
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Last value the server acknowledged (or the last prop we accepted). */
   const lastSavedRef = useRef(notes)
@@ -113,7 +113,6 @@ export default function NotesAttachmentsCard({
   const savingRef = useRef(false)
   const onNotesSaveRef = useRef(onNotesSave)
   useEffect(() => { onNotesSaveRef.current = onNotesSave }, [onNotesSave])
-  const rootRef = useRef<HTMLDivElement>(null)
   /** Last few content-hashes of uploaded files so a repeated ⌘V on the
    *  same clipboard contents is ignored within a short window. The user
    *  was double-uploading because the first paste seemed unresponsive —
@@ -271,35 +270,21 @@ export default function NotesAttachmentsCard({
     void uploadFiles(files)
   }
 
-  // CMD-V só responde se o cursor está sobre o card. Padrão system-wide
-  // via usePasteFiles. O handlePaste local no textarea continua sendo a
-  // primeira linha de defesa (preventDefault interno impede o hook).
-  usePasteFiles(rootRef, files => void uploadFiles(files))
-
-  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault(); e.stopPropagation()
-    setDragActive(false)
-    if (e.dataTransfer?.files?.length) void uploadFiles(e.dataTransfer.files)
-  }
-  function handleDragOver(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault(); e.stopPropagation()
-    setDragActive(true)
-  }
-  function handleDragLeave(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault(); e.stopPropagation()
-    setDragActive(false)
-  }
-  function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
-    if (e.target.files?.length) void uploadFiles(e.target.files)
-    e.target.value = ''
-  }
+  // Spec 86 — entrada única (arrastar / clicar / hover + ⌘V). CMD-V só
+  // responde se o cursor está sobre o card; o handlePaste local no textarea
+  // continua sendo a primeira linha de defesa (preventDefault impede o hook).
+  const {
+    zoneRef: intakeZoneRef, inputRef: intakeInputRef, inputAttrs: intakeInputAttrs,
+    dropProps: intakeDropProps, open: intakeOpen, dragging: intakeDragging,
+  } = useFileIntake({ onFiles: files => void uploadFiles(files), accept: ACCEPT })
 
   async function handleDelete(id: string) {
     setDeletingIds(prev => {
       const next = new Set(prev); next.add(id); return next
     })
     try {
-      await api.deleteAttachment(id)
+      // Spec 86 — se o arquivo também está em outro lugar, só sai daqui.
+      await api.deleteAttachment(id, { source_type: sourceType, source_id: sourceId })
       await onAttachmentsChanged()
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Erro ao remover anexo')
@@ -337,7 +322,7 @@ export default function NotesAttachmentsCard({
 
   return (
     <div
-      ref={rootRef}
+      ref={intakeZoneRef}
       className="rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-3 space-y-3"
       data-testid="notes-attachments-card"
     >
@@ -394,12 +379,10 @@ export default function NotesAttachmentsCard({
           (index.html:4155). Flashes briefly when ⌘V lands so the user
           knows the paste was received even before the upload finishes. */}
       <div
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onClick={() => fileInputRef.current?.click()}
+        {...intakeDropProps}
+        onClick={intakeOpen}
         className={`p-5 rounded-lg border-2 border-dashed text-center transition-colors cursor-pointer ${
-          dragActive || pasteFlash
+          intakeDragging || pasteFlash
             ? 'border-indigo-500 bg-indigo-500/15'
             : 'border-gray-300 dark:border-gray-700 hover:border-indigo-500/50'
         }`}
@@ -426,15 +409,7 @@ export default function NotesAttachmentsCard({
           </>
         )}
       </div>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,application/pdf,text/csv"
-        multiple
-        onChange={handleFileInput}
-        className="hidden"
-        data-testid="notes-attachments-input"
-      />
+      <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="notes-attachments-input" />
 
       {uploadError && (
         <p className="text-[11px] text-red-500 dark:text-red-400" data-testid="upload-error">

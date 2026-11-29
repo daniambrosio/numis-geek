@@ -11,6 +11,7 @@ import { FileText, Loader2 } from 'lucide-react'
 
 import type { StatementImportOut } from '../lib/api'
 import { IMPORT_ACCEPT } from '../lib/bankImport'
+import { useFileIntake } from '../lib/useFileIntake'
 import { Card, SectionTitle } from './ui'
 import SourceFileClip from './SourceFileClip'
 
@@ -29,23 +30,37 @@ function fmtDay(iso: string | null) {
   return `${d}/${m}/${y.slice(2)}`
 }
 
-export function ImportButton({ label, importing, inputRef, onPick }: {
+/** Botão de importar extrato/fatura. Também é zona de upload (spec 86):
+ *  arrastar o arquivo em cima ou passar o mouse e dar ⌘V num print importa
+ *  direto, igual às outras áreas de anexo do app. */
+export function ImportButton({ label, importing, onFile }: {
   label: string
   importing: boolean
-  inputRef: React.RefObject<HTMLInputElement | null>
-  onPick: (e: React.ChangeEvent<HTMLInputElement>) => void
+  onFile: (file: File) => void
 }) {
+  const {
+    zoneRef: intakeZoneRef, inputRef: intakeInputRef, inputAttrs: intakeInputAttrs,
+    dropProps: intakeDropProps, open: intakeOpen, dragging: intakeDragging, flash: intakeFlash,
+  } = useFileIntake({
+    onFiles: files => { if (files[0]) onFile(files[0]) },
+    accept: IMPORT_ACCEPT,
+    multiple: false,
+    enabled: !importing,
+  })
   return (
-    <>
-      <input ref={inputRef} type="file" accept={IMPORT_ACCEPT} className="hidden" onChange={onPick}
-        aria-label={`${label} — arquivo`} data-testid="import-file-input" />
-      <button type="button" onClick={() => inputRef.current?.click()} disabled={importing}
-        title="OFX, PDF, CSV, XLSX ou print — a leitura pode levar 1–3 min"
-        className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-60 transition-colors">
+    <div ref={intakeZoneRef} {...intakeDropProps} className="inline-flex" data-testid="import-dropzone">
+      <input ref={intakeInputRef} {...intakeInputAttrs} aria-label={`${label} — arquivo`} data-testid="import-file-input" />
+      <button type="button" onClick={intakeOpen} disabled={importing}
+        title="OFX, PDF, CSV, XLSX ou print — arraste, clique ou passe o mouse e cole com ⌘V. A leitura pode levar 1–3 min"
+        className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] text-gray-700 dark:text-gray-300 disabled:opacity-60 transition-colors ${
+          intakeDragging || intakeFlash
+            ? 'bg-indigo-500/15 ring-1 ring-indigo-500'
+            : 'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'
+        }`}>
         {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
         {importing ? 'Lendo arquivo…' : label}
       </button>
-    </>
+    </div>
   )
 }
 

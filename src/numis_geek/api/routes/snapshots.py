@@ -26,7 +26,7 @@ from numis_geek.models.extraction_job import (
     ExtractionSourceHint,
     ExtractionStatus,
 )
-from numis_geek.models.attachment import Attachment, AttachmentPurpose
+from numis_geek.models.attachment import Attachment, AttachmentPurpose, AttachmentSourceType
 from numis_geek.models.financial_institution import FinancialInstitution
 from numis_geek.models.portfolio_snapshot import (
     PortfolioSnapshot,
@@ -1137,10 +1137,14 @@ def _tag_attachment_slot(
     num bloco por FI é a evidência de onde ele pertence — grava, se vazio,
     pra ele não voltar a sumir da UI."""
     att = db.get(Attachment, attachment_id)
-    if att is None or att.institution_id is not None:
+    if att is None:
         return
-    att.institution_id = fi_id
-    att.purpose = purpose
+    snap_links = [l for l in att.links if l.target_type == AttachmentSourceType.SNAPSHOT]
+    if not snap_links or any(l.institution_id is not None for l in snap_links):
+        return
+    link = snap_links[0]
+    link.institution_id = fi_id
+    link.purpose = purpose
 
 
 # ── Spec 58 — bulk extract scoped to one FI ─────────────────────────────────

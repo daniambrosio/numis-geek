@@ -41,8 +41,10 @@ from numis_geek.models.integration_credential import (
 )
 from numis_geek.models.attachment import (
     Attachment,
+    AttachmentLink,
     AttachmentSourceType,
     AttachmentKind,
+    FileDocType,
 )
 from numis_geek.models.extraction_job import (
     ExtractionJob,
@@ -116,6 +118,8 @@ __all__ = [
     "PROVIDERS_REQUIRING_CREDENTIALS",
     "CredentialTestResult",
     "Attachment",
+    "AttachmentLink",
+    "FileDocType",
     "AttachmentSourceType",
     "AttachmentKind",
     "ExtractionJob",

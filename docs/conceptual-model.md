@@ -461,22 +461,34 @@ InvoiceFile), which are imported system documents, the user can attach
 - Transaction — recibo, foto da nota
 - Asset — long-form thesis, target price doc, RI notes
 
-Schema shape (single polymorphic table):
+Schema shape (spec 86 — file + N:N links):
 
 ```
-Attachment {
+Attachment {            -- the file ("Arquivo" in the UI)
   id PK
   workspace_id FK
-  source_type enum  -- 'movement' | 'distribution' | 'transaction' | 'asset'
-  source_id   string FK
   kind        enum  -- 'image' | 'pdf' | 'csv' | 'other'
-  filename    string
-  size_bytes  int
-  url         string (or storage_key)
-  uploaded_at datetime
-  uploaded_by FK → User
+  filename, mime_type, size_bytes, storage_key, content_hash
+  doc_type    enum? -- BROKER_POSITION | BROKER_INCOME | TRADE_NOTE | BANK_STATEMENT
+                    --   | CARD_INVOICE | RECEIPT | PAYSLIP | PRICE_SCREENSHOT | OTHER
+  classification JSON? -- LLM suggestion (type, FI, account/card, period)
+  uploaded_at, uploaded_by FK → User
+}
+
+AttachmentLink {        -- where the file belongs (one file → many targets)
+  id PK
+  workspace_id FK
+  attachment_id FK → Attachment (cascade)
+  target_type enum  -- asset | movement | distribution | snapshot | snapshot_item
+                    --   | transaction | account | credit_card_account
+  target_id   string (app-level FK)
+  institution_id FK?, purpose enum?  -- closing slot (spec 58)
 }
 ```
+
+A file with no link is in the **inbox** (`/files`, "Caixa de entrada").
+Records created by an extraction point to their source file through
+`extraction_job.attachment_id` (derived, not duplicated as links).
 
 And `notes` is a `text` column on each of: AssetMovement, Distribution,
 Transaction, Asset.

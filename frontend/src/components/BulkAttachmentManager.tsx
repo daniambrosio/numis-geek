@@ -7,7 +7,7 @@
  *     state and exposes Preview / Extract / Re-extract / Remove actions.
  *   - Sequential queue: while one extraction runs, other Extract buttons
  *     disable and show "Aguardando". */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Eye, FileText, Image as ImageIcon, Loader2, Sparkles, Trash2,
   Upload as UploadIcon, X,
@@ -24,7 +24,7 @@ import {
 } from '../lib/api'
 import BulkExtractReviewModal from './BulkExtractReviewModal'
 import BulkIncomeReviewModal from './BulkIncomeReviewModal'
-import { usePasteFiles } from '../lib/usePasteFiles'
+import { useFileIntake } from '../lib/useFileIntake'
 
 interface Props {
   snapshotId: string
@@ -69,14 +69,11 @@ export default function BulkAttachmentManager({
   const [extractingId, setExtractingId] = useState<string | null>(null)
   const [reviewJob, setReviewJob] = useState<BulkExtractJobOut | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState(false)
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set())
   // Track local: anexos subidos NESTE slot durante a sessão atual. Sem
   // isso, o filtro de visibleAttachments (que exige um job) esconde
   // anexos que ainda não foram extraídos.
   const [uploadedHere, setUploadedHere] = useState<Set<string>>(new Set())
-  const fileRef = useRef<HTMLInputElement>(null)
-  const dropzoneRef = useRef<HTMLDivElement>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -155,13 +152,15 @@ export default function BulkAttachmentManager({
     }
   }, [snapshotId, refresh, institutionId, purpose])
 
-  // CMD-V só responde quando o cursor está sobre o dropzone deste
-  // manager (hook compartilhado usePasteFiles). Sem isso, todos os
-  // BulkAttachmentManagers montados (Posições + Proventos × FI)
+  // Spec 86 — entrada única (arrastar / clicar / hover + ⌘V). CMD-V só
+  // responde com o cursor sobre o dropzone DESTE manager — sem isso, todos
+  // os BulkAttachmentManagers montados (Posições + Proventos × FI)
   // disparavam o mesmo paste em paralelo.
-  usePasteFiles(
-    dropzoneRef,
-    files => {
+  const {
+    zoneRef: intakeZoneRef, inputRef: intakeInputRef, inputAttrs: intakeInputAttrs,
+    dropProps: intakeDropProps, open: intakeOpen, dragging: intakeDragging, flash: intakeFlash,
+  } = useFileIntake({
+    onFiles: files => {
       const f = files[0]
       if (!f) return
       const named = f.name && f.name !== 'image.png'
@@ -169,8 +168,10 @@ export default function BulkAttachmentManager({
         : new File([f], `extrato-${Date.now()}.png`, { type: f.type || 'image/png' })
       void handleFile(named)
     },
-    { enabled: !uploading && !extractingId },
-  )
+    accept: 'image/*,application/pdf,.csv,.xlsx',
+    multiple: false,
+    enabled: !uploading && !extractingId,
+  })
 
   async function handleExtract(attachmentId: string) {
     setError(null)
@@ -225,7 +226,8 @@ export default function BulkAttachmentManager({
       const next = new Set(prev); next.add(attachmentId); return next
     })
     try {
-      await api.deleteAttachment(attachmentId)
+      // Spec 86 — arquivo que também serve outro lugar só sai deste fechamento.
+      await api.deleteAttachment(attachmentId, { source_type: 'snapshot', source_id: snapshotId })
       await refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro ao remover anexo')
@@ -256,20 +258,6 @@ export default function BulkAttachmentManager({
     }
   }
 
-  function onDrop(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault()
-    setDragOver(false)
-    if (uploading) return
-    const f = e.dataTransfer.files?.[0]
-    if (f) void handleFile(f)
-  }
-
-  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0]
-    if (f) void handleFile(f)
-    e.target.value = ''
-  }
-
   return (
     <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.02] p-3 space-y-2.5" data-testid="bulk-manager">
       <div className="flex items-center gap-2">
@@ -284,12 +272,10 @@ export default function BulkAttachmentManager({
       </div>
 
       <div
-        ref={dropzoneRef}
-        onDragOver={e => { e.preventDefault(); setDragOver(true) }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={onDrop}
+        ref={intakeZoneRef}
+        {...intakeDropProps}
         className={`rounded-md border-2 border-dashed px-3 py-2.5 transition-colors ${
-          dragOver
+          intakeDragging || intakeFlash
             ? 'border-indigo-500 bg-indigo-500/[0.06]'
             : 'border-amber-500/40 bg-white/40 dark:bg-gray-900/30 hover:border-amber-500/60'
         }`}
@@ -301,7 +287,7 @@ export default function BulkAttachmentManager({
             Cada anexo fica salvo; clique <strong>Extrair</strong> quando quiser processar.
           </div>
           <button
-            onClick={() => fileRef.current?.click()}
+            onClick={intakeOpen}
             disabled={uploading}
             className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white"
             data-testid="bulk-upload-pick"
@@ -309,13 +295,7 @@ export default function BulkAttachmentManager({
             {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadIcon className="w-3 h-3" />}
             {uploading ? 'Carregando…' : 'Escolher'}
           </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*,application/pdf,.csv,.xlsx"
-            className="hidden"
-            onChange={onPick}
-          />
+          <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="bulk-upload-input" />
         </div>
       </div>
 
