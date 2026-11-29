@@ -127,7 +127,9 @@ export default function ArcaTargetsEditor({
     }
   }
 
-  const input = 'h-8 w-20 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 text-right text-[13px] tnum'
+  // Cor explícita: os inputs de letra ficam dentro de <label> cinza e herdavam
+  // a cor, parecendo desabilitados.
+  const input = 'h-8 w-20 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 text-right text-[13px] tnum text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-400'
 
   return (
     <div className="p-5 space-y-4" data-testid="arca-editor">
