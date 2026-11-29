@@ -38,6 +38,8 @@ class ArcaAssetOut(BaseModel):
     value_brl: Decimal
     income_12m_brl: Decimal
     derived_note: str = ""
+    yield_12m: float | None = None
+    dividend_yield: float | None = None
 
 
 class ArcaSubOut(BaseModel):

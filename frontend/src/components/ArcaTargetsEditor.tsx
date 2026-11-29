@@ -61,8 +61,12 @@ export default function ArcaTargetsEditor({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [presetOpen, setPresetOpen] = useState(false)
 
-  useEscapeKey(() => { if (confirmOpen) setConfirmOpen(false) })
+  useEscapeKey(() => {
+    if (confirmOpen) setConfirmOpen(false)
+    if (presetOpen) setPresetOpen(false)
+  })
 
   const letterSum = ARCA_LETTERS.reduce((a, l) => a + num(letters[l].target), 0)
   const subSums = Object.fromEntries(
@@ -90,6 +94,7 @@ export default function ArcaTargetsEditor({
   }
 
   function restorePreset() {
+    setPresetOpen(false)
     setLetters({ ...ARCA_PRESET.letters })
     setSubs({ ...ARCA_PRESET.subs })
     setDirty(true)
@@ -200,7 +205,7 @@ export default function ArcaTargetsEditor({
           <button
             type="button"
             data-testid="arca-preset"
-            onClick={restorePreset}
+            onClick={() => setPresetOpen(true)}
             className="h-8 px-3 text-[12px] rounded-md border border-gray-300 dark:border-gray-700"
           >
             Usar ponto de partida ARCA
@@ -220,6 +225,35 @@ export default function ArcaTargetsEditor({
         <ul className="text-[11px] text-red-600 space-y-0.5" data-testid="arca-problems">
           {problems.map((p) => <li key={p}>{p}</li>)}
         </ul>
+      )}
+
+      {presetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPresetOpen(false)}>
+          <div
+            role="dialog"
+            data-testid="arca-preset-dialog"
+            className="w-full max-w-sm rounded-xl bg-white dark:bg-gray-900 p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-gray-900 dark:text-white">
+              Usar o ponto de partida ARCA?
+            </p>
+            <p className="mt-2 text-[13px] text-gray-600 dark:text-gray-400">
+              Todos os valores desta tela (letras, bandas e subcategorias) serão
+              trocados por 25% em cada letra, banda 10–40% e as divisões do método.
+              Nada é gravado até você clicar em Salvar; se sair sem salvar, as metas
+              atuais continuam valendo.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button className="h-8 px-3 text-[12px] rounded-md border border-gray-300 dark:border-gray-700" onClick={() => setPresetOpen(false)}>
+                Cancelar
+              </button>
+              <button data-testid="arca-preset-confirm" className="h-8 px-3 text-[12px] font-medium rounded-md bg-indigo-500 text-white" onClick={restorePreset}>
+                Substituir valores
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {confirmOpen && (

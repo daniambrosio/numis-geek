@@ -280,7 +280,15 @@ def _latest_dividend_yield(db: Session, workspace_id: str) -> dict[str, Decimal]
         )
         .all()
     )
-    return {aid: Decimal(str(dy)) for aid, dy in rows if dy is not None}
+    # brapi devolve DY em pontos percentuais (8.5); yfinance em fração (0.085).
+    # Acima de 1 (100%) só faz sentido como percentual → normaliza pra fração.
+    out: dict[str, Decimal] = {}
+    for aid, dy in rows:
+        if dy is None:
+            continue
+        v = Decimal(str(dy))
+        out[aid] = v / 100 if v > 1 else v
+    return out
 
 
 @dataclass
@@ -332,6 +340,8 @@ class ArcaAssetRow:
     value_brl: Decimal
     income_12m_brl: Decimal
     derived_note: str = ""
+    yield_12m: float | None = None       # renda recebida 12m ÷ valor atual
+    dividend_yield: float | None = None  # DY dos fundamentos (brapi/yfinance)
 
 
 @dataclass
@@ -439,6 +449,8 @@ def arca_summary(db: Session, workspace_id: str) -> ArcaSummary:
             value_brl=v,
             income_12m_brl=income.get(a.id, ZERO),
             derived_note=d_note,
+            yield_12m=_ratio(income.get(a.id, ZERO), v) if v > 0 else None,
+            dividend_yield=float(dy[a.id]) if a.id in dy else None,
         ))
     rows.sort(key=lambda r: (-r.value_brl, r.name))
 

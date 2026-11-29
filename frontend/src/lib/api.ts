@@ -2051,6 +2051,8 @@ export interface ArcaAssetOut {
   value_brl: string
   income_12m_brl: string
   derived_note?: string // por que a regra automática escolheu (spec 85)
+  yield_12m?: number | null // renda recebida 12m ÷ valor atual
+  dividend_yield?: number | null // DY dos fundamentos
 }
 
 export interface ArcaSubOut {

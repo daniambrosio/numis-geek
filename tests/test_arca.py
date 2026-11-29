@@ -403,6 +403,22 @@ def test_income_forward_from_fundamentals(db, ws):
     assert by["EQUITY_BR"].income_forward_brl == D("3200.00")
 
 
+def test_asset_rows_carry_yield_and_dividend_yield(db, ws):
+    a = _portfolio(db, ws)
+    db.add(AssetFundamentals(
+        id=str(uuid.uuid4()), workspace_id=ws["id"], asset_id=a["itub"].id,
+        snapshot_date=date(2026, 11, 1), source=list(FundamentalsSource)[0],
+        dividend_yield_12m=D("8.5"),  # brapi: pontos percentuais
+    ))
+    db.flush()
+    s = arca_summary(db, ws["id"])
+    row = next(r for r in s.assets if r.asset_id == a["itub"].id)
+    assert row.dividend_yield == pytest.approx(0.085)
+    assert row.yield_12m == pytest.approx(0.0)
+    by = {l.key: l for l in s.letters}
+    assert by["EQUITY_BR"].income_forward_brl == D("3400.00")
+
+
 def test_summary_subcategories_with_targets(db, ws):
     a = _portfolio(db, ws)
     set_arca_targets(db, ws, EQUAL, {
