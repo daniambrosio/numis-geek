@@ -25,9 +25,9 @@ item concluído ou dropado sai daqui e vai pro `TODO-done.md` (com data).
 
 ## Specs pausadas / em andamento
 
-- [ ] `[claude]` **Spec 86 (Arquivos) — ensaiar a migration numa cópia do banco de prod antes do deploy.**
-  `verify_spec86_migration.py dump` no banco copiado (schema spec85) → `alembic upgrade head` →
-  `verify_spec86_migration.py check --attachments-root data/attachments`. Tem que sair "OK".
+- [x] `[claude]` **Spec 86 (Arquivos) — ensaio da migration numa cópia do banco de prod (2026-11-29): OK.**
+  186 anexos → 186 vínculos, 81 jobs intactos, 178 arquivos ativos presentes no disco, upgrade ~1s,
+  downgrade + upgrade de novo OK. No deploy, rodar `dump` antes e `check` depois do mesmo jeito.
 - [ ] `[user]` **Spec 86 — depois do deploy:** abrir `/files`, conferir que os anexos antigos aparecem
   na aba Todos com os vínculos certos, colar um print fora de qualquer área (vai pra caixa de entrada)
   e testar hover + ⌘V no botão "Importar extrato" da conta.
