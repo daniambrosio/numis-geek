@@ -53,6 +53,29 @@ describe('ArcaCard', () => {
     expect(screen.getByTestId('arca-sub-CASH_POST_FIXED').textContent).toMatch(/Pós-fixado/)
   })
 
+  it('lists assets of a letter by income with yield and DY', () => {
+    const base = {
+      name: 'x', asset_class: 'STOCK', country: 'BR', category: 'EQUITY_BR',
+      derived_category: 'EQUITY_BR', derived_subcategory: null, source: 'derived',
+    }
+    const withAssets: ArcaSummaryOut = {
+      ...summary,
+      assets: [
+        { ...base, asset_id: 'a1', ticker: 'WEGE3', subcategory: 'EQ_DOLLAR', value_brl: '300',
+          income_12m_brl: '3', yield_12m: 0.01, dividend_yield: 0.012 },
+        { ...base, asset_id: 'a2', ticker: 'TAEE11', subcategory: 'EQ_DEFENSIVE', value_brl: '150',
+          income_12m_brl: '15', yield_12m: 0.1, dividend_yield: 0.095 },
+      ] as ArcaSummaryOut['assets'],
+    }
+    render(<ArcaCard workspaceId="ws1" summary={withAssets} />)
+    fireEvent.click(screen.getByTestId('arca-letter-EQUITY_BR'))
+    const rows = screen.getByTestId('arca-assets-EQUITY_BR').querySelectorAll('[data-testid^="arca-asset-"]')
+    expect(rows[0].textContent).toMatch(/TAEE11/)
+    expect(rows[0].textContent).toMatch(/10,0%/)
+    expect(rows[0].textContent).toMatch(/9,5%/)
+    expect(rows[1].textContent).toMatch(/WEGE3/)
+  })
+
   it('simulates a contribution', async () => {
     const spy = vi.spyOn(api, 'arcaContributionPlan').mockResolvedValue({
       amount_brl: '1000', total_after_brl: '2000',

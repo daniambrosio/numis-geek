@@ -212,6 +212,7 @@ export default function ArcaCard({
                               <th className="text-right py-1 font-medium">Meta na letra</th>
                               <th className="text-right py-1 font-medium">% do total</th>
                               <th className="text-right py-1 font-medium">Falta</th>
+                              <th className="text-right py-1 font-medium">Renda 12m</th>
                               <th className="text-right py-1 font-medium">Yield 12m</th>
                             </tr>
                           </thead>
@@ -232,6 +233,7 @@ export default function ArcaCard({
                                 <td className="py-1 text-right tnum money">
                                   {s.gap_brl != null ? fmtBRL(n(s.gap_brl), { sign: true }) : '—'}
                                 </td>
+                                <td className="py-1 text-right tnum money">{fmtBRL(n(s.income_12m_brl))}</td>
                                 <td className="py-1 text-right tnum">{fmtPct(s.yield_12m)}</td>
                               </tr>
                             ))}
@@ -251,18 +253,38 @@ export default function ArcaCard({
                         </div>
                       )}
                       {assets.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {assets.map((a) => (
-                            <a
-                              key={a.asset_id}
-                              href={`/assets/${a.asset_id}`}
-                              className="px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-700 text-[10px] hover:border-indigo-400"
-                              title={a.subcategory ? ARCA_SUB_LABEL[a.subcategory] : 'sem subcategoria'}
-                            >
-                              {a.ticker || a.name}
-                            </a>
-                          ))}
-                        </div>
+                        <table className="w-full text-[11px]" data-testid={`arca-assets-${l.key}`}>
+                          <thead>
+                            <tr className="text-[10px] uppercase text-gray-500 dark:text-gray-400">
+                              <th className="text-left py-1 font-medium">Ativo</th>
+                              <th className="text-left py-1 font-medium">Subcategoria</th>
+                              <th className="text-right py-1 font-medium">Valor</th>
+                              <th className="text-right py-1 font-medium">Renda 12m</th>
+                              <th className="text-right py-1 font-medium" title="Renda recebida nos últimos 12 meses ÷ valor atual">Yield 12m</th>
+                              <th className="text-right py-1 font-medium" title="Dividend yield dos fundamentos (brapi/yfinance)">DY</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[...assets]
+                              .sort((x, y) => n(y.income_12m_brl) - n(x.income_12m_brl) || n(y.value_brl) - n(x.value_brl))
+                              .map((a) => (
+                                <tr key={a.asset_id} data-testid={`arca-asset-${a.asset_id}`}>
+                                  <td className="py-1">
+                                    <a href={`/assets/${a.asset_id}`} className="font-medium hover:text-indigo-500">
+                                      {a.ticker || a.name}
+                                    </a>
+                                  </td>
+                                  <td className="py-1 text-gray-500">
+                                    {a.subcategory ? (ARCA_SUB_LABEL[a.subcategory] ?? a.subcategory) : 'sem subcategoria'}
+                                  </td>
+                                  <td className="py-1 text-right tnum money">{fmtBRL(n(a.value_brl))}</td>
+                                  <td className="py-1 text-right tnum money">{fmtBRL(n(a.income_12m_brl))}</td>
+                                  <td className="py-1 text-right tnum">{fmtPct(a.yield_12m)}</td>
+                                  <td className="py-1 text-right tnum">{fmtPct(a.dividend_yield)}</td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
                       )}
                     </td>
                   </tr>
