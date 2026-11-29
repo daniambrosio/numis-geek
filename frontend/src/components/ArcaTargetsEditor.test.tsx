@@ -21,6 +21,7 @@ describe('ArcaTargetsEditor', () => {
     const onSaved = vi.fn()
     render(<ArcaTargetsEditor workspaceId="ws1" data={empty} onSaved={onSaved} />)
     fireEvent.click(screen.getByTestId('arca-preset'))
+    fireEvent.click(screen.getByTestId('arca-preset-confirm'))
     expect(screen.getByTestId('arca-sum').textContent).toBe('Total: 100.00%')
     fireEvent.click(screen.getByTestId('arca-save'))
     fireEvent.click(await screen.findByTestId('arca-confirm'))
@@ -36,6 +37,7 @@ describe('ArcaTargetsEditor', () => {
   it('blocks save when a letter is outside its band or subs do not sum 100', () => {
     render(<ArcaTargetsEditor workspaceId="ws1" data={empty} onSaved={() => {}} />)
     fireEvent.click(screen.getByTestId('arca-preset'))
+    fireEvent.click(screen.getByTestId('arca-preset-confirm'))
     fireEvent.change(screen.getByLabelText('meta CASH'), { target: { value: '45' } })
     fireEvent.change(screen.getByLabelText('meta GLOBAL'), { target: { value: '5' } })
     expect((screen.getByTestId('arca-save') as HTMLButtonElement).disabled).toBe(true)
@@ -49,6 +51,7 @@ describe('ArcaTargetsEditor', () => {
   it('ESC closes the confirm dialog', async () => {
     render(<ArcaTargetsEditor workspaceId="ws1" data={empty} onSaved={() => {}} />)
     fireEvent.click(screen.getByTestId('arca-preset'))
+    fireEvent.click(screen.getByTestId('arca-preset-confirm'))
     fireEvent.click(screen.getByTestId('arca-save'))
     expect(await screen.findByTestId('arca-confirm')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -66,5 +69,30 @@ describe('ArcaTargetsEditor', () => {
     render(<ArcaTargetsEditor workspaceId="ws1" data={data} onSaved={() => {}} />)
     expect((screen.getByLabelText('meta CASH') as HTMLInputElement).value).toBe('35')
     expect((screen.getByLabelText('max CASH') as HTMLInputElement).value).toBe('50')
+  })
+
+  it('preset asks before replacing; cancel and ESC keep the current values', async () => {
+    const data: TargetAllocationOut = {
+      ...empty,
+      ARCA: {
+        dimension: 'ARCA', total: '1', is_valid: true,
+        entries: [{ key: 'CASH', target_pct: '0.35', min_pct: '0.2', max_pct: '0.5' }],
+      },
+    }
+    render(<ArcaTargetsEditor workspaceId="ws1" data={data} onSaved={() => {}} />)
+    fireEvent.click(screen.getByTestId('arca-preset'))
+    expect(screen.getByTestId('arca-preset-dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Cancelar'))
+    expect(screen.queryByTestId('arca-preset-dialog')).toBeNull()
+    expect((screen.getByLabelText('meta CASH') as HTMLInputElement).value).toBe('35')
+
+    fireEvent.click(screen.getByTestId('arca-preset'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('arca-preset-dialog')).toBeNull())
+    expect((screen.getByLabelText('meta CASH') as HTMLInputElement).value).toBe('35')
+
+    fireEvent.click(screen.getByTestId('arca-preset'))
+    fireEvent.click(screen.getByTestId('arca-preset-confirm'))
+    expect((screen.getByLabelText('meta CASH') as HTMLInputElement).value).toBe('25')
   })
 })
