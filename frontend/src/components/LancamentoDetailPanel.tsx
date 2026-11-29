@@ -10,6 +10,7 @@ import { KLASS, collapsedOf, lanTypeColor } from '../lib/tokens'
 import { CcyPill, ClassBadge, FILogo, TypeBadge } from './ui'
 import NotesAttachmentsCard from './NotesAttachmentsCard'
 import LinkedTxBadge from './LinkedTxBadge'
+import { signedMovementNet } from '../lib/assetMovement'
 
 interface Props {
   lancamento: AssetMovementOut
@@ -176,9 +177,9 @@ export default function LancamentoDetailPanel({
             <Field label="Imposto" value={fmtMoney(l.tax, l.currency)} money tnum />
             <Field
               label="Líquido"
-              value={fmtMoney(l.net_amount, l.currency, { sign: true })}
+              value={fmtMoney(signedMovementNet(l.type, l.net_amount), l.currency, { sign: true })}
               money tnum
-              tone={l.net_amount > 0 ? 'positive' : l.net_amount < 0 ? 'negative' : undefined}
+              tone={signedMovementNet(l.type, l.net_amount) > 0 ? 'positive' : signedMovementNet(l.type, l.net_amount) < 0 ? 'negative' : undefined}
             />
             <Field label="Moeda" value={l.currency} />
             <Field

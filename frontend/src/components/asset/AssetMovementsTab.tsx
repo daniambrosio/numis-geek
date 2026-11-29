@@ -6,6 +6,7 @@ import { fmtDate, fmtNum } from '../../lib/format'
 import { fmtMoney } from '../../lib/money'
 import { Card, SectionTitle } from '../ui'
 import LinkedTxBadge from '../LinkedTxBadge'
+import { signedMovementNet } from '../../lib/assetMovement'
 
 const TYPE_MOVEMENT_PALETTE: Record<string, string> = {
   BUY: 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400',
@@ -82,9 +83,17 @@ export default function AssetMovementsTab({ movements, onRowClick, onNew }: Prop
                       <td className="px-2 text-right tnum money text-gray-400">{m.unit_price != null ? fmtMoney(m.unit_price, m.currency) : '—'}</td>
                       <td className="px-2 text-right tnum money text-gray-500">{m.fee ? fmtMoney(m.fee, m.currency) : '—'}</td>
                       <td className="px-2 text-right">
-                        <div className={`tnum money font-medium ${m.net_amount < 0 ? 'text-red-500 dark:text-red-400' : m.net_amount > 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-gray-500'}`}>
-                          {fmtMoney(m.net_amount, m.currency, { sign: true })}
-                        </div>
+                        {(() => {
+                          const net = signedMovementNet(m.type, m.net_amount)
+                          const tone = net < 0 ? 'text-red-500 dark:text-red-400'
+                            : net > 0 ? 'text-emerald-500 dark:text-emerald-400'
+                            : 'text-gray-500'
+                          return (
+                            <div className={`tnum money font-medium ${tone}`}>
+                              {fmtMoney(net, m.currency, { sign: true })}
+                            </div>
+                          )
+                        })()}
                       </td>
                       <td className="px-2 text-gray-500"><MoreHorizontal className="w-4 h-4" /></td>
                     </tr>

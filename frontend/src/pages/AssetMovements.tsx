@@ -25,6 +25,7 @@ import {
 import { KLASS, collapsedOf, lanTypeColor, fiTokenFor } from '../lib/tokens'
 import LinkedTxBadge from '../components/LinkedTxBadge'
 import { linkedDeactivateWarning } from '../lib/assetPayments'
+import { signedMovementNet } from '../lib/assetMovement'
 
 const TYPE_ORDER: AssetMovementType[] = [
   'BUY', 'SELL', 'SELL_OPEN', 'BONUS', 'SUBSCRIPTION', 'COME_COTAS',
@@ -244,7 +245,7 @@ export default function AssetMovements() {
   const stats = useMemo(() => {
     const totalNet = sorted.reduce((s, l) => {
       const fx = Number(l.fx_rate) || 1
-      return s + Number(l.net_amount) * fx
+      return s + signedMovementNet(l.type, Number(l.net_amount)) * fx
     }, 0)
     const uniqAssets = new Set(sorted.map(l => l.asset_id)).size
     return { totalNet, count: sorted.length, uniqAssets }
@@ -606,9 +607,10 @@ function Row({
   const klass = asset ? collapsedOf(asset.asset_class) : null
   const klassColor = klass ? KLASS[klass].color : '#94a3b8'
   const inactive = !l.is_active
+  const net = signedMovementNet(l.type, l.net_amount)
   const netTone =
-    l.net_amount > 0 ? 'text-emerald-500 dark:text-emerald-400'
-    : l.net_amount < 0 ? 'text-red-500 dark:text-red-400'
+    net > 0 ? 'text-emerald-500 dark:text-emerald-400'
+    : net < 0 ? 'text-red-500 dark:text-red-400'
     : 'text-gray-500 dark:text-gray-400'
 
   return (
@@ -665,7 +667,7 @@ function Row({
         {l.unit_price != null ? fmtMoney(l.unit_price, l.currency) : '—'}
       </td>
       <td className="px-2 text-right">
-        <div className={`tnum money font-medium ${netTone}`}>{fmtMoney(l.net_amount, l.currency, { sign: true })}</div>
+        <div className={`tnum money font-medium ${netTone}`}>{fmtMoney(net, l.currency, { sign: true })}</div>
       </td>
       <td className="px-2 text-right tnum text-[11px] text-gray-500" title="PTAX USD/BRL na data do evento">
         {l.fx_rate && Number(l.fx_rate) !== 1

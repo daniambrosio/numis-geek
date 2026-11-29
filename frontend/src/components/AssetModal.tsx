@@ -7,6 +7,7 @@ import {
 } from '../lib/assetForm'
 import { parseDecimal } from '../lib/parseDecimal'
 import { useEscapeKey } from '../lib/useEscapeKey'
+import { signedMovementNet } from '../lib/assetMovement'
 
 interface Props {
   initial?: AssetOut
@@ -586,7 +587,7 @@ export default function AssetModal({ initial, institutions, forcedWorkspaceId, w
                       <span className="text-gray-600 dark:text-gray-400 w-24">{l.event_date}</span>
                       <span className="text-gray-900 dark:text-white flex-1">{l.type_label}</span>
                       <span className="font-mono text-gray-600 dark:text-gray-400">
-                        {l.net_amount.toLocaleString('pt-BR', { style: 'currency', currency: l.currency })}
+                        {signedMovementNet(l.type, l.net_amount).toLocaleString('pt-BR', { style: 'currency', currency: l.currency, signDisplay: 'auto' })}
                       </span>
                     </li>
                   ))}
