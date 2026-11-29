@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from numis_geek.api.deps import get_current_user, get_db
 from numis_geek.models.account import Account, AccountType
-from numis_geek.models.attachment import Attachment, AttachmentSourceType
+from numis_geek.models.attachment import Attachment, AttachmentSourceType, FileDocType
 from numis_geek.models.credit_card import CreditCardAccount
 from numis_geek.models.extraction_job import (
     ExtractionJob, ExtractionSourceHint, ExtractionStatus,
@@ -34,6 +34,7 @@ from numis_geek.models.transaction import Transaction
 from numis_geek.models.user import User, UserRole
 from numis_geek.services import attachment_storage
 from numis_geek.services import extraction as extraction_service
+from numis_geek.services import files as files_service
 from numis_geek.services.audit import AuditService
 from numis_geek.services.auth import UserContext
 
@@ -160,10 +161,15 @@ def _import(
     prior = db.query(Attachment).filter(
         Attachment.workspace_id == workspace_id,
         Attachment.content_hash == digest,
-        Attachment.source_type.in_(_IMPORT_SOURCES),
         Attachment.is_active == True,  # noqa: E712
     ).order_by(Attachment.uploaded_at).all()
     for a in prior:
+        import_links = [l for l in a.links if l.target_type in _IMPORT_SOURCES]
+        if not import_links:
+            # Spec 86 — o mesmo arquivo já existe (ex.: subido na caixa de
+            # entrada ou anexado numa transação): reaproveita, sem duplicar.
+            att = a
+            break
         jobs = db.query(ExtractionJob).filter(ExtractionJob.attachment_id == a.id).order_by(
             ExtractionJob.created_at.desc(),
         ).all()
@@ -182,7 +188,7 @@ def _import(
                 detail=f"Esse arquivo já está sendo extraído (anexo {a.id}). Aguarde terminar.",
             )
         pending = next((j for j in jobs if j.status == ExtractionStatus.EXTRACTED), None)
-        if a.source_type != source_type or a.source_id != source_id:
+        if a.link_for(source_type, source_id) is None:
             if pending is None:
                 # Descartado/falhou em outra conta (upload no lugar errado):
                 # não segura o arquivo — sobe um anexo novo nesta.
@@ -216,6 +222,8 @@ def _import(
             workspace_id=workspace_id,
             source_type=source_type,
             source_id=source_id,
+            doc_type=(FileDocType.BANK_STATEMENT if source_type == AttachmentSourceType.ACCOUNT
+                      else FileDocType.CARD_INVOICE),
             kind=saved.kind,
             filename=file.filename or "extrato",
             mime_type=saved.mime_type,
@@ -239,6 +247,14 @@ def _import(
                 "filename": att.filename, "size_bytes": att.size_bytes, "content_hash": digest,
             },
         )
+
+    # Arquivo reaproveitado (caixa de entrada / outro dono): garante o vínculo
+    # com esta conta/cartão e o tipo do documento.
+    files_service.add_link(db, att, target_type=source_type, target_id=source_id,
+                           user_id=current_user.user_id)
+    if att.doc_type is None:
+        att.doc_type = (FileDocType.BANK_STATEMENT if source_type == AttachmentSourceType.ACCOUNT
+                        else FileDocType.CARD_INVOICE)
 
     try:
         job = extraction_service.create_and_run(

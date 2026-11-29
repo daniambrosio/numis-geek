@@ -83,7 +83,7 @@ export default function ImportFileModal({ accounts, cards, categories, onApplied
           </button>
           {first && (
             <ImportButton label={kind === 'card' ? 'Escolher fatura' : 'Escolher extrato'} importing={imports.importing}
-              inputRef={imports.inputRef} onPick={imports.onPick} />
+              onFile={imports.upload} />
           )}
         </div>
       </div>

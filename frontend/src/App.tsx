@@ -23,6 +23,7 @@ import ComingSoon from './components/ComingSoon'
 import Registry from './pages/Registry'
 import Categories from './pages/Categories'
 import Parties from './pages/Parties'
+import Files from './pages/Files'
 import CreditCards from './pages/CreditCards'
 import CreditCardDetail from './pages/CreditCardDetail'
 import Invoices from './pages/Invoices'
@@ -46,6 +47,8 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
         <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
+        <Route path="/files" element={<PrivateRoute><Files /></PrivateRoute>} />
+        <Route path="/arquivos" element={<Navigate to="/files" replace />} />
 
         {/* Investimentos */}
         <Route path="/portfolio" element={<PrivateRoute><Portfolio /></PrivateRoute>} />

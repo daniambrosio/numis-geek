@@ -199,7 +199,7 @@ export default function AccountDetail() {
                 {acc.account_type === 'checking' && (
                   <div className="flex items-center gap-2">
                     <ImportButton label="Importar extrato" importing={imports.importing}
-                      inputRef={imports.inputRef} onPick={imports.onPick} />
+                      onFile={imports.upload} />
                     <button onClick={() => openComposer()}
                       className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] bg-indigo-500 hover:bg-indigo-400 text-white transition-colors">
                       <Plus className="w-3.5 h-3.5" /> Movimentação

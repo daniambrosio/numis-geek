@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Paperclip, Trash2, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon } from 'lucide-react'
-import { filesFromClipboard, usePasteFiles } from '../lib/usePasteFiles'
+import { filesFromClipboard } from '../lib/usePasteFiles'
+import { useFileIntake } from '../lib/useFileIntake'
 
 // Mirrors the storage whitelist on the backend (services/attachment_storage.py).
 // Keep these in sync — sending a MIME outside this set returns 415.
@@ -81,10 +82,7 @@ export default function NotesAttachmentsField({
   placeholder = 'ex: tese, motivo da compra, link pra notícia…',
   notesRows = 2,
 }: Props) {
-  const [dragActive, setDragActive] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
 
   // Clean up object URLs when the component unmounts.
   useEffect(() => {
@@ -129,35 +127,16 @@ export default function NotesAttachmentsField({
     validateAndAdd(files)
   }
 
-  // CMD-V só responde quando o cursor está sobre o card. Padrão
-  // system-wide via usePasteFiles. O handlePaste local do textarea
-  // continua sendo a primeira linha de defesa (preventDefault interno
-  // impede esse hook de ver o evento).
-  usePasteFiles(rootRef, validateAndAdd)
-
-  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragActive(false)
-    if (e.dataTransfer?.files?.length) validateAndAdd(e.dataTransfer.files)
-  }
-
-  function handleDragOver(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragActive(true)
-  }
-
-  function handleDragLeave(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragActive(false)
-  }
-
-  function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
-    if (e.target.files?.length) validateAndAdd(e.target.files)
-    e.target.value = ''
-  }
+  // Spec 86 — entrada única (arrastar / clicar / hover + ⌘V). CMD-V só
+  // responde com o cursor sobre o card; o handlePaste local do textarea
+  // continua sendo a primeira linha de defesa.
+  const {
+    zoneRef: intakeZoneRef, inputRef: intakeInputRef, inputAttrs: intakeInputAttrs,
+    dropProps: intakeDropProps, open: intakeOpen, dragging: intakeDragging, flash: intakeFlash,
+  } = useFileIntake({
+    onFiles: validateAndAdd,
+    accept: Object.keys(ALLOWED_MIME).join(','),
+  })
 
   function removeDraft(id: string) {
     const target = files.find(f => f.id === id)
@@ -168,7 +147,7 @@ export default function NotesAttachmentsField({
   const totalCount = (persisted?.length ?? 0) + files.length
 
   return (
-    <div ref={rootRef} className="space-y-3" data-testid="notes-attachments-field">
+    <div ref={intakeZoneRef} className="space-y-3" data-testid="notes-attachments-field">
       {/* Label — matches prototype index.html:4208 ("Notas & anexos") */}
       <div>
         <div className="flex items-baseline justify-between mb-1.5">
@@ -227,12 +206,10 @@ export default function NotesAttachmentsField({
       {/* Drop zone — matches prototype index.html:4240-4251. Big dashed
           border, paperclip icon centered, "Cole / arraste / selecione". */}
       <div
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onClick={() => fileInputRef.current?.click()}
+        {...intakeDropProps}
+        onClick={intakeOpen}
         className={`p-3 rounded-lg border-2 border-dashed text-center transition-colors cursor-pointer ${
-          dragActive
+          intakeDragging || intakeFlash
             ? 'border-indigo-500 bg-indigo-50/40 dark:bg-indigo-900/10'
             : 'border-gray-300 dark:border-gray-700 hover:border-indigo-500/50'
         }`}
@@ -250,15 +227,7 @@ export default function NotesAttachmentsField({
           PNG · JPG · WEBP · PDF · CSV até 10 MB
         </p>
       </div>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept={Object.keys(ALLOWED_MIME).join(',')}
-        multiple
-        onChange={handleFileInput}
-        className="hidden"
-        data-testid="notes-attachments-input"
-      />
+      <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="notes-attachments-input" />
 
       {validationError && (
         <p className="text-[11px] text-red-600 dark:text-red-400" data-testid="notes-attachments-error">

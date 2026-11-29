@@ -25,6 +25,13 @@ item concluído ou dropado sai daqui e vai pro `TODO-done.md` (com data).
 
 ## Specs pausadas / em andamento
 
+- [ ] `[claude]` **Spec 86 (Arquivos) — ensaiar a migration numa cópia do banco de prod antes do deploy.**
+  `verify_spec86_migration.py dump` no banco copiado (schema spec85) → `alembic upgrade head` →
+  `verify_spec86_migration.py check --attachments-root data/attachments`. Tem que sair "OK".
+- [ ] `[user]` **Spec 86 — depois do deploy:** abrir `/files`, conferir que os anexos antigos aparecem
+  na aba Todos com os vínculos certos, colar um print fora de qualquer área (vai pra caixa de entrada)
+  e testar hover + ⌘V no botão "Importar extrato" da conta.
+
 - [ ] `[user]` **Spec 85 (ARCA) — depois do deploy:** abrir `/admin/target-allocation?tab=ARCA`,
   carregar o ponto de partida e ajustar as metas; depois classificar os pendentes em
   `/decision-support/arca-classification?pending=1` (ETF BR, fundos, previdência) e conferir a

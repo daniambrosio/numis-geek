@@ -1,0 +1,189 @@
+/* Spec 86 — /files: caixa de entrada, sugestão de destino, escolher destino,
+ * apagar com dependentes, upload em lote. */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+
+import Files from './Files'
+import {
+  api, ApiError,
+  type AccountOut, type CreditCardOut, type FileOut, type FinancialInstitutionOut, type SnapshotOut,
+  type UserOut,
+} from '../lib/api'
+import { suggestTarget } from '../lib/filesInbox'
+
+const me: UserOut = {
+  id: 'u1', email: 'd@x.com', name: 'Dani', role: 'admin',
+  workspace_id: 'ws1', workspace_name: 'Família', is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+const account = {
+  id: 'acc1', workspace_id: 'ws1', financial_institution_id: 'fi1', financial_institution_name: 'Itaú',
+  name: 'Itaú CC', account_type: 'checking', currency: 'BRL', is_active: true,
+} as unknown as AccountOut
+const card = {
+  id: 'card1', workspace_id: 'ws1', financial_institution_id: 'fi1', financial_institution_name: 'Itaú',
+  name: 'Itaú Visa', is_active: true,
+} as unknown as CreditCardOut
+const snapOpen = { id: 'snap-oct', workspace_id: 'ws1', period_end_date: '2026-10-31', status: 'IN_REVIEW' } as unknown as SnapshotOut
+const snapClosed = { id: 'snap-sep', workspace_id: 'ws1', period_end_date: '2026-09-30', status: 'CLOSED' } as unknown as SnapshotOut
+const xp = { id: 'fi-xp', long_name: 'XP Investimentos', short_name: 'XP' } as unknown as FinancialInstitutionOut
+
+function fileOut(partial: Partial<FileOut> = {}): FileOut {
+  return {
+    id: 'f1', workspace_id: 'ws1', filename: 'extrato-out.pdf', kind: 'pdf', mime_type: 'application/pdf',
+    size_bytes: 2048, uploaded_at: '2026-11-29T10:00:00', uploaded_by: 'u1', doc_type: 'BANK_STATEMENT',
+    classification: {
+      doc_type: 'BANK_STATEMENT', institution_id: 'fi1', account_id: 'acc1', credit_card_account_id: null,
+      period_start: '2026-10-01', period_end: '2026-10-31', confidence: 0.92, summary: 'Extrato Itaú outubro',
+    },
+    classified_at: '2026-11-29T10:00:05', in_inbox: true, links: [], jobs: [],
+    ...partial,
+  }
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/files']}>
+      <Routes>
+        <Route path="/files" element={<Files />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('Files page (spec 86)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.spyOn(api, 'me').mockResolvedValue(me)
+    vi.spyOn(api, 'listFiles').mockResolvedValue([fileOut()])
+    vi.spyOn(api, 'filesInboxCount').mockResolvedValue({ count: 1 })
+    vi.spyOn(api, 'listAccounts').mockResolvedValue([account])
+    vi.spyOn(api, 'listCreditCards').mockResolvedValue([card])
+    vi.spyOn(api, 'listSnapshots').mockResolvedValue([snapOpen, snapClosed])
+    vi.spyOn(api, 'listFinancialInstitutions').mockResolvedValue([xp])
+    vi.spyOn(api, 'listInvoices').mockResolvedValue([])
+  })
+
+  it('mostra a sugestão e confirma o destino (extrato → import da conta)', async () => {
+    vi.spyOn(api, 'routeFile').mockResolvedValue({
+      file: fileOut({ in_inbox: false }), job_id: 'job1', job_status: 'EXTRACTED', next_route: '/accounts/acc1',
+    })
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    expect(await within(row).findByText('Extrato bancário → Itaú CC')).toBeInTheDocument()
+    expect(within(row).getByText('92%')).toBeInTheDocument()
+    await userEvent.click(within(row).getByRole('button', { name: /Confirmar/ }))
+    expect(api.routeFile).toHaveBeenCalledWith('f1', { type: 'account', id: 'acc1' }, 'BANK_STATEMENT')
+    const notice = await screen.findByTestId('files-notice')
+    expect(within(notice).getByRole('link', { name: 'Revisar' })).toHaveAttribute('href', '/accounts/acc1')
+  })
+
+  it('escolher destino: modal pré-preenchido, fecha no ESC', async () => {
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    await userEvent.click(within(row).getByRole('button', { name: 'Escolher destino' }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher destino' })
+    expect(within(dialog).getByLabelText('Conta')).toHaveValue('acc1')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Escolher destino' })).not.toBeInTheDocument()
+  })
+
+  it('escolher destino: fechamento + custodiante + proventos', async () => {
+    vi.spyOn(api, 'routeFile').mockResolvedValue({
+      file: fileOut({ in_inbox: false }), job_id: null, job_status: null, next_route: '/snapshots/2026-10',
+    })
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ doc_type: null, classification: null })])
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    await userEvent.click(within(row).getByRole('button', { name: 'Escolher destino' }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher destino' })
+    await userEvent.click(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/))
+    expect(within(dialog).getByLabelText('Fechamento')).toHaveValue('snap-oct')  // o aberto, não o fechado
+    await userEvent.selectOptions(within(dialog).getByLabelText('Custodiante'), 'fi-xp')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Bloco'), 'income')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Tipo do documento'), 'BROKER_INCOME')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }))
+    expect(api.routeFile).toHaveBeenCalledWith(
+      'f1', { type: 'snapshot', id: 'snap-oct', institution_id: 'fi-xp', purpose: 'income' }, 'BROKER_INCOME',
+    )
+  })
+
+  it('apagar bloqueado mostra o que depende do arquivo', async () => {
+    vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
+      message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',
+      dependents: [{ kind: 'extraction_job', id: 'j1', label: 'Importado: 12 movimentações', status: 'CONFIRMED' }],
+    }))
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    await userEvent.click(within(row).getByRole('button', { name: 'Apagar' }))
+    const dialog = screen.getByRole('dialog', { name: 'Apagar arquivo' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apagar' }))
+    expect(await within(dialog).findByText('Importado: 12 movimentações')).toBeInTheDocument()
+    expect(within(dialog).getByText(/não pode ser apagado/)).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Apagar arquivo' })).not.toBeInTheDocument()
+  })
+
+  it('sobe vários arquivos pra caixa de entrada', async () => {
+    const upload = vi.spyOn(api, 'uploadFile').mockResolvedValue(fileOut({ id: 'new', classification: null }))
+    vi.spyOn(api, 'classifyFile').mockResolvedValue(fileOut({ id: 'new' }))
+    renderPage()
+    await screen.findByTestId('file-row')
+    await userEvent.upload(screen.getByTestId('files-input'), [
+      new File(['a'], 'a.pdf', { type: 'application/pdf' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+    ])
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(api.classifyFile).toHaveBeenCalledTimes(2))
+  })
+
+  it('aba Todos mostra os vínculos com link pro destino', async () => {
+    vi.mocked(api.listFiles).mockImplementation(async params => params?.inbox ? [] : [fileOut({
+      in_inbox: false,
+      links: [{
+        id: 'l1', target_type: 'account', target_id: 'acc1', institution_id: null, purpose: null,
+        label: 'Itaú CC', route: '/accounts/acc1', created_at: '2026-11-29T10:00:00',
+      }],
+    })])
+    renderPage()
+    expect(await screen.findByTestId('files-empty')).toHaveTextContent('Caixa de entrada vazia')
+    await userEvent.click(screen.getByRole('tab', { name: 'Todos' }))
+    const links = await screen.findByTestId('file-links')
+    expect(within(links).getByRole('link', { name: 'Itaú CC' })).toHaveAttribute('href', '/accounts/acc1')
+  })
+})
+
+describe('suggestTarget (spec 86)', () => {
+  const ctx = { accounts: [account], cards: [card], snapshots: [snapOpen, snapClosed], institutions: [xp] }
+
+  it('proventos vão pro fechamento do mês do período, no bloco do custodiante', () => {
+    const s = suggestTarget(fileOut({
+      doc_type: 'BROKER_INCOME',
+      classification: {
+        doc_type: 'BROKER_INCOME', institution_id: 'fi-xp', account_id: null, credit_card_account_id: null,
+        period_start: '2026-09-01', period_end: '2026-09-30', confidence: 0.8, summary: '',
+      },
+    }), ctx)
+    expect(s?.target).toEqual({ type: 'snapshot', id: 'snap-sep', institution_id: 'fi-xp', purpose: 'income' })
+    expect(s?.label).toBe('Extrato de proventos → Fechamento set/26 · XP')
+  })
+
+  it('fatura vai pro cartão; sem cadastro correspondente não sugere', () => {
+    const base = fileOut().classification!
+    expect(suggestTarget(fileOut({
+      doc_type: 'CARD_INVOICE',
+      classification: { ...base, doc_type: 'CARD_INVOICE', account_id: null, credit_card_account_id: 'card1' },
+    }), ctx)?.target).toEqual({ type: 'credit_card_account', id: 'card1' })
+    expect(suggestTarget(fileOut({
+      doc_type: 'CARD_INVOICE',
+      classification: { ...base, doc_type: 'CARD_INVOICE', account_id: null, credit_card_account_id: 'nope' },
+    }), ctx)).toBeNull()
+  })
+
+  it('tipo escolhido pelo user vence a classificação', () => {
+    expect(suggestTarget(fileOut({ doc_type: 'RECEIPT' }), ctx)).toBeNull()
+  })
+})
