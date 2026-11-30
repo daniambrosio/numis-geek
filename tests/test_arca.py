@@ -31,6 +31,7 @@ from numis_geek.services.arca import (
     arca_summary,
     contribution_plan,
     derive_arca,
+    derive_arca_detail,
     income_by_asset_12m,
     resolve_arca,
     set_classification,
@@ -180,14 +181,17 @@ def test_every_sub_has_parent_and_role():
     (dict(ticker="PRE", cls=AssetClass.FIXED_INCOME, indexer=FixedIncomeIndexer.PREFIXED), "CASH", "CASH_PRE_FIXED"),
     (dict(ticker="IPCA", cls=AssetClass.FIXED_INCOME, indexer=FixedIncomeIndexer.IPCA), "CASH", "CASH_INFLATION"),
     (dict(ticker="TBILL", cls=AssetClass.FIXED_INCOME, indexer=FixedIncomeIndexer.USD), "GLOBAL", "GL_FIXED_INCOME"),
-    (dict(ticker="RFX", cls=AssetClass.FIXED_INCOME), "CASH", None),  # legado sem details
+    (dict(ticker="RFX", cls=AssetClass.FIXED_INCOME), "CASH", "CASH_POST_FIXED"),  # legado sem details
     (dict(ticker="BTC", cls=AssetClass.CRYPTO, country="US"), "GLOBAL", "GL_CRYPTO"),
     (dict(ticker="CC", cls=AssetClass.CASH), "CASH", "CASH_POST_FIXED"),
     (dict(ticker="WISE", cls=AssetClass.CASH, currency=Currency.USD), "GLOBAL", "GL_FIXED_INCOME"),
     (dict(ticker="VOO", cls=AssetClass.ETF, country="US", currency=Currency.USD), "GLOBAL", "GL_EQUITY"),
-    (dict(ticker="BOVA11", cls=AssetClass.ETF), None, None),
-    (dict(ticker="FUNDO", cls=AssetClass.FUND), None, None),
-    (dict(ticker="PGBL", cls=AssetClass.PRIVATE_PENSION), None, None),
+    (dict(ticker="BOVA11", cls=AssetClass.ETF), "EQUITY_BR", "EQ_ACCELERATOR"),
+    (dict(ticker="FUNDO", cls=AssetClass.FUND), "CASH", "CASH_POST_FIXED"),
+    (dict(ticker="PGBL", cls=AssetClass.PRIVATE_PENSION), "CASH", "CASH_POST_FIXED"),
+    (dict(ticker="ITUBS42", cls=AssetClass.OPTION), "EQUITY_BR", "EQ_DEFENSIVE"),
+    (dict(ticker="AAPL", cls=AssetClass.OPTION, country="US", currency=Currency.USD), "GLOBAL", "GL_EQUITY"),
+    (dict(ticker="BOND", cls=AssetClass.FIXED_INCOME, country="US"), "GLOBAL", "GL_FIXED_INCOME"),
     (dict(ticker="CASA", cls=AssetClass.REAL_ESTATE), "OUT_OF_SCOPE", None),
     (dict(ticker="CARRO", cls=AssetClass.VEHICLE), "OUT_OF_SCOPE", None),
     (dict(ticker="FGTS", cls=AssetClass.FGTS), "OUT_OF_SCOPE", None),
@@ -199,8 +203,23 @@ def test_derive(db, ws, kw, cat, sub):
     assert (s.value if s else None) == sub
 
 
-def test_resolve_sources(db, ws):
-    a = mk(db, ws, "BOVA11", cls=AssetClass.ETF)
+@pytest.fixture(autouse=True)
+def unmapped_rule(monkeypatch):
+    """Toda classe conhecida tem regra; para exercitar o caminho 'unmapped'
+    (classe nova sem regra) simulamos um ticker que a regra não conhece."""
+    import numis_geek.services.arca as arca_mod
+    orig = arca_mod._derive_letter
+
+    def fake(asset, hint=None):
+        if (asset.ticker or "").startswith("UNMAPPED"):
+            return None, None, ""
+        return orig(asset, hint)
+
+    monkeypatch.setattr(arca_mod, "_derive_letter", fake)
+
+
+def test_resolve_sources(db, ws, unmapped_rule):
+    a = mk(db, ws, "UNMAPPED1", cls=AssetClass.FUND)
     assert resolve_arca(a).source == "unmapped"
     b = mk(db, ws, "ITUB4")
     r = resolve_arca(b)
@@ -329,7 +348,7 @@ def _portfolio(db, ws):
     selic = mk(db, ws, "TSELIC", cls=AssetClass.FIXED_INCOME, indexer=FixedIncomeIndexer.SELIC)
     btc = mk(db, ws, "BTC", cls=AssetClass.CRYPTO, country="US")
     casa = mk(db, ws, "CASA", cls=AssetClass.REAL_ESTATE)
-    fundo = mk(db, ws, "FUNDO", cls=AssetClass.FUND)
+    fundo = mk(db, ws, "UNMAPPED", cls=AssetClass.FUND)
     snap(db, ws, {
         itub.id: D("40000"), hglg.id: D("20000"), selic.id: D("30000"), btc.id: D("10000"),
         casa.id: D("500000"), fundo.id: D("5000"),
@@ -496,3 +515,83 @@ def test_plan_requires_targets_and_positive_amount(db, ws):
     set_arca_targets(db, ws, EQUAL)
     with pytest.raises(ArcaPlanError):
         contribution_plan(db, ws["id"], D("0"))
+
+
+# ── Rev. 2: quase tudo classificado automaticamente ──
+
+
+@pytest.mark.parametrize("cls,ticker,name,country,currency,cat,sub", [
+    # renda fixa BR sem detalhes (indexador) → pelo nome
+    (AssetClass.FIXED_INCOME, "Tesouro IPCA+ 2035", "Tesouro IPCA+ 2035", "BR", Currency.BRL, "CASH", "CASH_INFLATION"),
+    (AssetClass.FIXED_INCOME, "NTNB PRINC mai/2029", "NTNB Principal", "BR", Currency.BRL, "CASH", "CASH_INFLATION"),
+    (AssetClass.FIXED_INCOME, "Tesouro Renda+ 2065", "Tesouro Renda+ 2065", "BR", Currency.BRL, "CASH", "CASH_INFLATION"),
+    (AssetClass.FIXED_INCOME, "Tesouro Prefixado 2029", "Tesouro Prefixado 2029", "BR", Currency.BRL, "CASH", "CASH_PRE_FIXED"),
+    (AssetClass.FIXED_INCOME, "LFT mar/2027 (SELIC)", "LFT mar/2027", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.FIXED_INCOME, "CDB Banco X", "CDB Banco X", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.FIXED_INCOME, "LCA Sicoob", "LCA Sicoob Fev/2027", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.FIXED_INCOME, "JPM 5.7 33", "JPMorgan 5.717% (Bond)", "US", Currency.USD, "GLOBAL", "GL_FIXED_INCOME"),
+    # ETF BR
+    (AssetClass.ETF, "BOVA11", "iShares Ibovespa", "BR", Currency.BRL, "EQUITY_BR", "EQ_ACCELERATOR"),
+    (AssetClass.ETF, "DIVO11", "It Now IDIV", "BR", Currency.BRL, "EQUITY_BR", "EQ_DEFENSIVE"),
+    (AssetClass.ETF, "IVVB11", "iShares S&P 500", "BR", Currency.BRL, "GLOBAL", "GL_EQUITY"),
+    (AssetClass.ETF, "GOLD11", "GOLD11", "BR", Currency.BRL, "GLOBAL", "GL_GOLD"),
+    (AssetClass.ETF, "HASH11", "Hashdex Nasdaq Crypto Index", "BR", Currency.BRL, "GLOBAL", "GL_CRYPTO"),
+    (AssetClass.ETF, "LFTB11", "MarketVector Brazil Treasury", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.ETF, "IMAB11", "It Now IMA-B", "BR", Currency.BRL, "CASH", "CASH_INFLATION"),
+    (AssetClass.ETF, "XFIX11", "Trend IFIX", "BR", Currency.BRL, "REAL_ESTATE", "RE_FOF"),
+    (AssetClass.ETF, "NOVO11", "Algum ETF Small Caps", "BR", Currency.BRL, "EQUITY_BR", "EQ_ACCELERATOR"),
+    (AssetClass.ETF, "OURO11", "ETF Ouro Físico", "BR", Currency.BRL, "GLOBAL", "GL_GOLD"),
+    # ETF exterior
+    (AssetClass.ETF, "GLD", "SPDR Gold Shares", "US", Currency.USD, "GLOBAL", "GL_GOLD"),
+    (AssetClass.ETF, "SGOV", "iShares 0-3 Month Treasury", "US", Currency.USD, "GLOBAL", "GL_FIXED_INCOME"),
+    (AssetClass.ETF, "ZZBND", "Some Aggregate Bond ETF", "US", Currency.USD, "GLOBAL", "GL_FIXED_INCOME"),
+    (AssetClass.ETF, "VNQ", "Vanguard Real Estate", "US", Currency.USD, "GLOBAL", "GL_REIT"),
+    (AssetClass.ETF, "IBIT", "iShares Bitcoin Trust", "US", Currency.USD, "GLOBAL", "GL_CRYPTO"),
+    (AssetClass.ETF, "SCHD", "Schwab U.S. Dividend Equity", "US", Currency.USD, "GLOBAL", "GL_EQUITY"),
+    # fundos e previdência
+    (AssetClass.FUND, "AZ Quest Small Mid Caps FIC FIA", "AZ Quest Small Mid Caps FIC FIA", "BR", Currency.BRL, "EQUITY_BR", "EQ_ACCELERATOR"),
+    (AssetClass.FUND, "Tivio Dólar Cambial", "Tivio Dólar Cambial FIC FI", "BR", Currency.BRL, "GLOBAL", "GL_FIXED_INCOME"),
+    (AssetClass.FUND, "Western US Index 500", "Western Asset US Index 500 FIM", "BR", Currency.BRL, "GLOBAL", "GL_EQUITY"),
+    (AssetClass.FUND, "SulAmérica Inflatie", "SulAmérica Inflatie FIRF LP", "BR", Currency.BRL, "CASH", "CASH_INFLATION"),
+    (AssetClass.FUND, "Trend Investback", "Trend Investback FIC FIRF Simples", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.FUND, "Fundo Verde", "Fundo Verde BTG", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.PRIVATE_PENSION, "AZ Luce Prev", "AZ Quest Luce Advisory Prev XP Seg FICFIRF CP", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.PRIVATE_PENSION, "Itau Prev MM", "Itaú Prev Master V20 MM PGBL", "BR", Currency.BRL, "CASH", "CASH_POST_FIXED"),
+    (AssetClass.PRIVATE_PENSION, "Prev Ações", "XP Prev Ações Dividendos FIA", "BR", Currency.BRL, "EQUITY_BR", "EQ_DEFENSIVE"),
+    # cripto: stablecoin de dólar = caixa em dólar
+    (AssetClass.CRYPTO, "USDC", "USD Coin", "BR", Currency.BRL, "GLOBAL", "GL_FIXED_INCOME"),
+    (AssetClass.CRYPTO, "Meli Dólar", "Meli Dólar Criptomoeda", "BR", Currency.BRL, "GLOBAL", "GL_FIXED_INCOME"),
+    (AssetClass.CRYPTO, "ETH", "Ethereum", "BR", Currency.BRL, "GLOBAL", "GL_CRYPTO"),
+    # FII pelo nome
+    (AssetClass.REIT, "PMLL11", "Pátria Malls FII", "BR", Currency.BRL, "REAL_ESTATE", "RE_BRICK"),
+])
+def test_derive_rev2(db, ws, cls, ticker, name, country, currency, cat, sub):
+    a = mk(db, ws, ticker, cls=cls, country=country, currency=currency)
+    a.name = name
+    c, s, note = derive_arca_detail(a)
+    assert (c.value if c else None, s.value if s else None) == (cat, sub)
+    assert note  # toda resposta explica de onde veio
+
+
+def test_every_known_class_gets_a_classification(db, ws):
+    """Nenhuma classe de ativo conhecida fica 'sem classificação'."""
+    for cls in AssetClass:
+        a = mk(db, ws, f"X{cls.value[:3]}", cls=cls)
+        a.name = "Ativo qualquer"
+        c, s, _ = derive_arca_detail(a)
+        assert c is not None, cls
+        if c != ArcaCategory.OUT_OF_SCOPE:
+            assert s is not None, cls
+
+
+def test_indexer_wins_over_name(db, ws):
+    a = mk(db, ws, "Tesouro IPCA+ 2035", cls=AssetClass.FIXED_INCOME,
+           indexer=FixedIncomeIndexer.PREFIXED)
+    assert derive_arca(a)[1] == ArcaSubcategory.CASH_PRE_FIXED
+
+
+def test_manual_override_still_wins_over_new_rules(db, ws):
+    a = mk(db, ws, "BOVA11", cls=AssetClass.ETF)
+    set_classification(db, a, "EQUITY_BR", "EQ_DEFENSIVE", user_email="t", user_id=None)
+    r = resolve_arca(a)
+    assert (r.subcategory, r.source) == (ArcaSubcategory.EQ_DEFENSIVE, "manual")

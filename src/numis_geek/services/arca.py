@@ -35,7 +35,12 @@ from numis_geek.models.distribution import Distribution
 from numis_geek.models.portfolio_snapshot import PortfolioSnapshot, PortfolioSnapshotItem
 from numis_geek.models.target_allocation import TargetAllocation, TargetAllocationDimension
 from numis_geek.services.arca_rules import (
+    crypto_subcategory,
+    etf_br_classification,
     fii_subcategory,
+    fixed_income_br_subcategory,
+    fund_classification,
+    global_subcategory,
     sector_hint_from_payload,
     stock_subcategory,
 )
@@ -78,54 +83,81 @@ def derive_arca(
 def derive_arca_detail(
     asset: Asset, sector_hint: str | None = None
 ) -> tuple[ArcaCategory | None, ArcaSubcategory | None, str]:
-    cat, sub = _derive_letter(asset)
-    note = "classe/indexador/país" if cat else ""
-    if sub is None and cat == ArcaCategory.EQUITY_BR:
-        sub, note = stock_subcategory(asset.ticker, asset.name, sector_hint)
-    elif sub is None and cat == ArcaCategory.REAL_ESTATE:
-        sub, note = fii_subcategory(asset.ticker, asset.name, sector_hint)
-    return cat, sub, note
+    return _derive_letter(asset, sector_hint)
 
 
-def _derive_letter(asset: Asset) -> tuple[ArcaCategory | None, ArcaSubcategory | None]:
+def _cat(sub: ArcaSubcategory) -> ArcaCategory:
+    return ARCA_PARENT[sub]
+
+
+def _derive_letter(
+    asset: Asset, sector_hint: str | None = None
+) -> tuple[ArcaCategory | None, ArcaSubcategory | None, str]:
+    """Letra + subcategoria + nota. Cobre todas as classes; só devolve
+    (None, None, "") para classes novas que ninguém mapeou ainda."""
     cls = asset.asset_class
     country = (asset.country or "").upper()
     ticker = (asset.ticker or "").upper().strip()
+    name = asset.name
+    foreign = country != "BR" or _is_usd(asset)
 
     if cls == AssetClass.STOCK:
-        if country == "BR" and not _BDR_RE.match(ticker) and not _is_usd(asset):
-            return ArcaCategory.EQUITY_BR, None
-        return ArcaCategory.GLOBAL, ArcaSubcategory.GL_EQUITY
+        if not foreign and not _BDR_RE.match(ticker):
+            sub, note = stock_subcategory(ticker, name, sector_hint)
+            return ArcaCategory.EQUITY_BR, sub, note
+        return ArcaCategory.GLOBAL, ArcaSubcategory.GL_EQUITY, "ação do exterior/BDR"
     if cls == AssetClass.REIT:
-        if country == "BR" and not _is_usd(asset):
-            return ArcaCategory.REAL_ESTATE, None
-        return ArcaCategory.GLOBAL, ArcaSubcategory.GL_REIT
+        if not foreign:
+            sub, note = fii_subcategory(ticker, name, sector_hint)
+            return ArcaCategory.REAL_ESTATE, sub, note
+        return ArcaCategory.GLOBAL, ArcaSubcategory.GL_REIT, "REIT do exterior"
     if cls == AssetClass.FIXED_INCOME:
         fi = asset.fixed_income
         indexer = fi.indexer if fi else None
-        if _is_usd(asset) or indexer == FixedIncomeIndexer.USD:
-            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_FIXED_INCOME
-        sub = {
+        if foreign or indexer == FixedIncomeIndexer.USD:
+            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_FIXED_INCOME, "renda fixa em dólar"
+        by_indexer = {
             FixedIncomeIndexer.CDI: ArcaSubcategory.CASH_POST_FIXED,
             FixedIncomeIndexer.SELIC: ArcaSubcategory.CASH_POST_FIXED,
             FixedIncomeIndexer.PREFIXED: ArcaSubcategory.CASH_PRE_FIXED,
             FixedIncomeIndexer.IPCA: ArcaSubcategory.CASH_INFLATION,
         }.get(indexer)  # type: ignore[arg-type]
-        return ArcaCategory.CASH, sub
+        if by_indexer:
+            return ArcaCategory.CASH, by_indexer, f"indexador {indexer.value}"  # type: ignore[union-attr]
+        sub, note = fixed_income_br_subcategory(ticker, name)
+        return ArcaCategory.CASH, sub, note
     if cls == AssetClass.CRYPTO:
-        return ArcaCategory.GLOBAL, ArcaSubcategory.GL_CRYPTO
+        sub, note = crypto_subcategory(ticker, name)
+        return ArcaCategory.GLOBAL, sub, note
     if cls == AssetClass.CASH:
         if _is_usd(asset):
-            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_FIXED_INCOME
-        return ArcaCategory.CASH, ArcaSubcategory.CASH_POST_FIXED
+            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_FIXED_INCOME, "saldo em dólar"
+        return ArcaCategory.CASH, ArcaSubcategory.CASH_POST_FIXED, "saldo em conta"
     if cls == AssetClass.ETF:
-        if country != "BR" or _is_usd(asset):
-            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_EQUITY
-        return None, None  # ETF BR: BOVA11, IVVB11, GOLD11… só o user sabe
+        if foreign:
+            hit = global_subcategory(ticker, name)
+            sub, note = hit if hit else (ArcaSubcategory.GL_EQUITY, "ETF do exterior (ações)")
+            return ArcaCategory.GLOBAL, sub, note
+        sub, note = etf_br_classification(ticker, name)
+        return _cat(sub), sub, note
+    if cls in (AssetClass.FUND, AssetClass.PRIVATE_PENSION):
+        if foreign:
+            hit = global_subcategory(ticker, name)
+            sub, note = hit if hit else (ArcaSubcategory.GL_EQUITY, "fundo do exterior")
+            return ArcaCategory.GLOBAL, sub, note
+        sub, note = fund_classification(ticker, name)
+        if cls == AssetClass.PRIVATE_PENSION:
+            note = f"previdência — {note}"
+        return _cat(sub), sub, note
+    if cls == AssetClass.OPTION:
+        if foreign:
+            return ArcaCategory.GLOBAL, ArcaSubcategory.GL_EQUITY, "opção do exterior"
+        root = ticker[:4]
+        sub, _ = stock_subcategory(root, None, None)
+        return ArcaCategory.EQUITY_BR, sub, f"opção — segue o ativo-objeto ({root})"
     if cls in (AssetClass.REAL_ESTATE, AssetClass.VEHICLE, AssetClass.FGTS):
-        return ArcaCategory.OUT_OF_SCOPE, None
-    # FUND, PRIVATE_PENSION, OPTION
-    return None, None
+        return ArcaCategory.OUT_OF_SCOPE, None, "fora da ARCA"
+    return None, None, ""
 
 
 def resolve_arca(asset: Asset, sector_hint: str | None = None) -> ArcaClass:
