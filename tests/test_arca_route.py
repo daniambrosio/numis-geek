@@ -144,7 +144,11 @@ def test_summary_member_ok_and_cross_ws_forbidden(client, seed):
     r = client.get(f"/api/workspaces/{seed['ws_a']}/arca/summary", headers=H(seed["member"]))
     assert r.status_code == 200
     body = r.json()
-    assert body["unmapped_count"] == 1 and D(body["total_brl"]) == D("60")
+    # BOVA11 agora é classificado automaticamente (ETF BR de índice amplo)
+    assert body["unmapped_count"] == 0 and D(body["total_brl"]) == D("100")
+    bova = next(a for a in body["assets"] if a["asset_id"] == seed["bova"])
+    assert (bova["category"], bova["subcategory"], bova["source"]) == (
+        "EQUITY_BR", "EQ_ACCELERATOR", "derived")
     assert [l["key"] for l in body["letters"]] == ["EQUITY_BR", "REAL_ESTATE", "CASH", "GLOBAL"]
     r = client.get(f"/api/workspaces/{seed['ws_a']}/arca/summary", headers=H(seed["admin_b"]))
     assert r.status_code == 403
@@ -202,4 +206,5 @@ def test_classification_put(client, seed):
     assert r.status_code == 404
     # reset to automatic
     r = client.put(url, json={"items": [{"asset_id": seed["bova"]}]}, headers=H(seed["member"]))
-    assert r.json()["unmapped_count"] == 1
+    row = next(a for a in r.json()["assets"] if a["asset_id"] == seed["bova"])
+    assert row["source"] == "derived" and row["subcategory"] == "EQ_ACCELERATOR"
