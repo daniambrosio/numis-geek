@@ -2634,6 +2634,8 @@ export interface FileClassification {
   period_end: string | null
   confidence: number
   summary: string
+  // por que esse tipo (ex.: histórico de arquivos da mesma instituição)
+  reason?: string | null
 }
 
 export interface FileJobOut {

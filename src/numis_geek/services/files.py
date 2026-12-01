@@ -404,7 +404,7 @@ def target_route(db: Session, target_type: AttachmentSourceType, target_id: str)
 # ── classification (LLM) ─────────────────────────────────────────────────────
 
 CLASSIFIER_MODEL = "claude-haiku-5-5"
-CLASSIFIER_PROMPT_VERSION = "files-v1"
+CLASSIFIER_PROMPT_VERSION = "files-v2"
 _CLASSIFY_TEXT_CAP = 12_000
 
 _CLASSIFY_SYSTEM = """Você classifica documentos financeiros pessoais de um investidor brasileiro.
@@ -415,6 +415,9 @@ Responda SOMENTE um objeto JSON, sem texto fora dele, com as chaves:
   cartão de crédito), RECEIPT (comprovante de pagamento/transferência/Pix/compra),
   PAYSLIP (holerite/contracheque), PRICE_SCREENSHOT (print de cotação/preço de um
   ativo), OTHER.
+  Print/captura de tela do app ou site de um banco/corretora/carteira mostrando
+  saldo, carteira ou posições (ex.: app da Wise, Nomad, Avenue) é BROKER_POSITION —
+  vai pro fechamento mensal daquela instituição.
 - "institution_id": id da instituição da lista, ou null.
 - "account_id": id da conta corrente da lista, só para BANK_STATEMENT/RECEIPT, ou null.
 - "credit_card_account_id": id do cartão da lista, só para CARD_INVOICE, ou null.
@@ -488,6 +491,41 @@ def _sanitize(raw: dict, ctx: dict) -> dict:
     return out
 
 
+_HISTORY_MIN = 2
+_HISTORY_SHARE = 0.6
+
+
+def _apply_history(db: Session, workspace_id: str, result: dict, ctx: dict) -> None:
+    """Sem tipo claro mas com instituição reconhecida: usa para onde os arquivos
+    anteriores dessa instituição foram (ex.: prints da Wise → fechamento ·
+    posições). Muda `doc_type` e explica em `reason`."""
+    fi_id = result.get("institution_id")
+    if result["doc_type"] != FileDocType.OTHER.value or not fi_id:
+        return
+    rows = db.query(AttachmentLink.purpose).filter(
+        AttachmentLink.workspace_id == workspace_id,
+        AttachmentLink.institution_id == fi_id,
+        AttachmentLink.target_type == AttachmentSourceType.SNAPSHOT,
+    ).all()
+    counts: dict[str, int] = {}
+    for (purpose,) in rows:
+        key = purpose.value if purpose else AttachmentPurpose.POSITIONS.value
+        counts[key] = counts.get(key, 0) + 1
+    total = sum(counts.values())
+    if total < _HISTORY_MIN:
+        return
+    purpose, n = max(counts.items(), key=lambda kv: kv[1])
+    if n / total < _HISTORY_SHARE:
+        return
+    fi_name = next((f["nome"] for f in ctx["instituicoes"] if f["id"] == fi_id), "esta instituição")
+    is_income = purpose == AttachmentPurpose.INCOME.value
+    result["doc_type"] = (FileDocType.BROKER_INCOME if is_income else FileDocType.BROKER_POSITION).value
+    result["reason"] = (
+        f"{n} de {total} arquivos anteriores da {fi_name} foram para o fechamento · "
+        f"{'proventos' if is_income else 'posições'}"
+    )
+
+
 def classify(db: Session, att: Attachment) -> dict:
     """Ask a small model what the document is and where it probably goes.
     Writes `classification`, `classified_at`, and `doc_type` when empty."""
@@ -523,11 +561,15 @@ def classify(db: Session, att: Attachment) -> dict:
     except Exception:
         raw = {}
     result = _sanitize(raw if isinstance(raw, dict) else {}, ctx)
+    _apply_history(db, att.workspace_id, result, ctx)
     result["model"] = call.model
     result["prompt_version"] = CLASSIFIER_PROMPT_VERSION
+    # doc_type preenchido pela classificação anterior (não pelo user) pode ser
+    # refeito; o que o user escolheu fica.
+    prev_auto = (att.classification or {}).get("doc_type")
     att.classification = result
     att.classified_at = datetime.now(timezone.utc)
-    if att.doc_type is None:
+    if att.doc_type is None or (prev_auto and att.doc_type.value == prev_auto):
         att.doc_type = FileDocType(result["doc_type"])
     db.flush()
     return result
