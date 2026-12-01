@@ -538,3 +538,34 @@ def test_inbox_file_notes_sibling_already_in_open_snapshot(client, seed):
     # o vinculado não leva nota
     every = client.get("/api/files", headers=H(seed["tok"])).json()
     assert next(x for x in every if x["id"] == linked["id"])["related_note"] is None
+
+
+def test_thumb_is_small_jpeg_and_cached(client, seed, tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from numis_geek.api.routes import files as files_route
+    monkeypatch.setattr(files_route, "_THUMB_DIR", tmp_path / "thumbs")
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 800), (200, 30, 30)).save(buf, "PNG")
+    f = _upload(client, seed["tok"], content=buf.getvalue(), name="big.png").json()
+    r = client.get(f"/api/files/{f['id']}/thumb", headers=H(seed["tok"]))
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/jpeg"
+    img = Image.open(io.BytesIO(r.content))
+    assert max(img.size) <= 160
+    assert (tmp_path / "thumbs" / f"{f['id']}.jpg").exists()
+    # outro workspace não vê
+    assert client.get(f"/api/files/{f['id']}/thumb", headers=H(seed["tok2"])).status_code == 404
+
+
+def test_list_files_offset_and_upload_date_filter(client, seed):
+    a = _upload(client, seed["tok"]).json()
+    b = _upload(client, seed["tok"]).json()
+    first = client.get("/api/files?limit=1", headers=H(seed["tok"])).json()
+    second = client.get("/api/files?limit=1&offset=1", headers=H(seed["tok"])).json()
+    assert len(first) == 1 and len(second) == 1 and first[0]["id"] != second[0]["id"]
+    today = date.today().isoformat()
+    ids = {x["id"] for x in client.get(f"/api/files?uploaded_from={today}&limit=1000", headers=H(seed["tok"])).json()}
+    assert {a["id"], b["id"]} <= ids
+    none = client.get("/api/files?uploaded_to=2000-01-01", headers=H(seed["tok"])).json()
+    assert none == []

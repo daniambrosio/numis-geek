@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 import {
-  api, ApiError, getToken,
+  api, ApiError,
   type AssetOut, type FileDependent, type FileDocType,
   type FileOut, type FileTarget, type SnapshotItemOut, type UserOut, type WorkspaceOut,
 } from '../lib/api'
@@ -23,9 +23,10 @@ import AppLayout from '../components/AppLayout'
 import { Card, INPUT_CLS, PageHeader } from '../components/ui'
 import {
   DOC_TYPE_LABEL, DOC_TYPES, FILES_CHANGED_EVENT, monthLabel, notifyFilesChanged, suggestTarget,
-  uploadToInbox, type RoutingContext, type Suggestion,
+  periodRange, PERIOD_LABEL, uploadToInbox, type Period, type RoutingContext, type Suggestion,
 } from '../lib/filesInbox'
 import { useEscapeKey } from '../lib/useEscapeKey'
+import { authedBlob, useThumb } from '../lib/fileThumb'
 import { useFileIntake } from '../lib/useFileIntake'
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,text/csv,.csv,.xlsx,.xls,.ofx,.qfx'
@@ -51,32 +52,6 @@ const JOB_LABEL: Record<string, string> = {
   PENDING: 'extraindo',
 }
 
-function authedBlob(path: string): Promise<Blob> {
-  const token = getToken()
-  return fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : undefined })
-    .then(r => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
-}
-
-function useThumb(file: FileOut): string | null {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    if (file.kind !== 'image') return
-    let cancelled = false
-    let objectUrl: string | null = null
-    authedBlob(`/api/files/${file.id}/download`)
-      .then(b => {
-        if (cancelled) return
-        objectUrl = URL.createObjectURL(b)
-        setUrl(objectUrl)
-      })
-      .catch(() => { /* ícone */ })
-    return () => {
-      cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [file.id, file.kind])
-  return url
-}
 
 function KindIcon({ kind }: { kind: string }) {
   if (kind === 'image') return <ImageIcon className="w-4 h-4" />
@@ -87,12 +62,18 @@ function KindIcon({ kind }: { kind: string }) {
 
 type Tab = 'inbox' | 'all'
 
+const PAGE = 50
+
+
 export default function Files() {
   const navigate = useNavigate()
   const [me, setMe] = useState<UserOut | null>(null)
   const [tab, setTab] = useState<Tab>('inbox')
   const [q, setQ] = useState('')
   const [docType, setDocType] = useState<FileDocType | ''>('')
+  const [period, setPeriod] = useState<Period>('')
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [files, setFiles] = useState<FileOut[]>([])
   const [inboxTotal, setInboxTotal] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -115,22 +96,43 @@ export default function Files() {
   // Só a resposta da busca mais recente vale: trocar de aba rápido fazia a
   // lista de "Todos" (mais lenta) chegar depois e sobrescrever a da caixa.
   const reqSeq = useRef(0)
+  const listParams = useMemo(() => ({
+    inbox: tab === 'inbox', q: q.trim() || undefined, doc_type: docType || undefined, ...periodRange(period),
+  }), [tab, q, docType, period])
   const reload = useCallback(() => {
     if (!me) return
     const seq = ++reqSeq.current
+    // Recarrega o que já está na tela (mantém "carregar mais" ao vincular).
+    const limit = Math.max(PAGE, Math.ceil(files.length / PAGE) * PAGE)
     Promise.all([
-      api.listFiles({ inbox: tab === 'inbox', q: q.trim() || undefined, doc_type: docType || undefined }),
+      api.listFiles({ ...listParams, limit }),
       api.filesInboxCount(),
     ])
       .then(([list, count]) => {
         if (seq !== reqSeq.current) return
-        setFiles(list); setInboxTotal(count.count); setLoadError('')
+        setFiles(list); setHasMore(list.length === limit); setInboxTotal(count.count); setLoadError('')
       })
       .catch(err => { if (seq === reqSeq.current) setLoadError(err instanceof Error ? err.message : 'Erro ao carregar.') })
       .finally(() => { if (seq === reqSeq.current) setLoading(false) })
-  }, [me, tab, q, docType])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- files.length só dimensiona o refresh
+  }, [me, listParams])
 
   useEffect(() => { reload() }, [reload])
+
+  async function loadMore() {
+    const seq = reqSeq.current
+    setLoadingMore(true)
+    try {
+      const more = await api.listFiles({ ...listParams, limit: PAGE, offset: files.length })
+      if (seq !== reqSeq.current) return
+      setFiles(prev => [...prev, ...more.filter(m => !prev.some(p => p.id === m.id))])
+      setHasMore(more.length === PAGE)
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'Erro ao carregar.')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   useEffect(() => {
     window.addEventListener(FILES_CHANGED_EVENT, reload)
@@ -264,7 +266,8 @@ export default function Files() {
         />
 
         <Card>
-          {isSys && (
+          {/* Só o sysadmin com mais de um workspace precisa dizer para onde sobe. */}
+          {isSys && workspaces.length > 1 && (
             <div className="mb-3 flex items-center gap-2 text-[12px] text-gray-500">
               Workspace:
               <select value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}
@@ -318,7 +321,7 @@ export default function Files() {
             <div className="inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-0.5" role="tablist">
               {([['inbox', 'Caixa de entrada'], ['all', 'Todos']] as [Tab, string][]).map(([k, label]) => (
                 <button key={k} type="button" role="tab" aria-selected={tab === k}
-                  onClick={() => { if (k !== tab) { setTab(k); setFiles([]); setLoading(true) } }}
+                  onClick={() => { if (k !== tab) { setTab(k); setFiles([]); setHasMore(false); setLoading(true) } }}
                   className={`px-3 h-7 rounded-md text-[12px] ${tab === k
                     ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-sm'
                     : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}>
@@ -332,6 +335,10 @@ export default function Files() {
               className={`${INPUT_CLS} max-w-[200px]`} aria-label="Tipo de documento">
               <option value="">Todos os tipos</option>
               {DOC_TYPES.map(d => <option key={d} value={d}>{DOC_TYPE_LABEL[d]}</option>)}
+            </select>
+            <select value={period} onChange={e => setPeriod(e.target.value as Period)}
+              className={`${INPUT_CLS} max-w-[180px]`} aria-label="Enviados em">
+              {(Object.keys(PERIOD_LABEL) as Period[]).map(p => <option key={p} value={p}>{PERIOD_LABEL[p]}</option>)}
             </select>
           </div>
 
@@ -366,6 +373,14 @@ export default function Files() {
               />
             ))}
           </div>
+          {hasMore && !loading && (
+            <div className="pt-3 text-center">
+              <button type="button" onClick={() => void loadMore()} disabled={loadingMore}
+                className="h-8 px-3 rounded-md text-[12px] bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50 inline-flex items-center gap-1.5">
+                {loadingMore && <Loader2 className="w-3 h-3 animate-spin" />} Carregar mais {PAGE}
+              </button>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -404,12 +419,12 @@ function FileRow({
   onDelete: () => void
   onUnlink: (linkId: string) => void
 }) {
-  const thumb = useThumb(file)
+  const [thumb, thumbRef] = useThumb(file)
   const c = file.classification
   const latestJob = file.jobs[0]
   return (
     <div className="py-3 flex items-start gap-3" data-testid="file-row">
-      <button type="button" onClick={onOpen} title="Abrir"
+      <button type="button" ref={thumbRef} onClick={onOpen} title="Abrir"
         className="w-11 h-11 rounded-md shrink-0 overflow-hidden flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-gray-500">
         {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <KindIcon kind={file.kind} />}
       </button>

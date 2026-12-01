@@ -2611,7 +2611,10 @@ export interface ListFilesParams {
   q?: string
   target_type?: AttachmentSourceType
   target_id?: string
+  uploaded_from?: string  // YYYY-MM-DD
+  uploaded_to?: string    // YYYY-MM-DD (inclusive)
   limit?: number
+  offset?: number
 }
 
 export interface FileLinkOut {

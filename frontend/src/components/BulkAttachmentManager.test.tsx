@@ -141,3 +141,28 @@ describe('BulkAttachmentManager — escolher da caixa de entrada (feedback 2026-
     expect(screen.queryByRole('dialog', { name: 'Escolher da caixa de entrada' })).toBeNull()
   })
 })
+
+
+describe('BulkAttachmentManager — sugestão respeita o bloco e tem preview', () => {
+  it('extrato de proventos não é sugerido em Posições; clicar no arquivo abre o preview', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.mocked(api.listFiles).mockResolvedValue([
+      inboxFile({ id: 'f-pos', filename: 'posicoes.png' }),
+      inboxFile({ id: 'f-inc', filename: 'proventos.png', doc_type: 'BROKER_INCOME',
+        classification: { ...inboxFile({}).classification!, doc_type: 'BROKER_INCOME' } }),
+    ])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['x'], { type: 'image/png' }))))
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    mount('positions', 'fi-wise')
+    const box = await screen.findByTestId('bulk-inbox-suggested')
+    expect(within(box).getByText('posicoes.png')).toBeInTheDocument()
+    expect(within(box).queryByText('proventos.png')).toBeNull()
+    fireEvent.click(within(box).getByText('posicoes.png'))
+    const dialog = await screen.findByRole('dialog', { name: 'Pré-visualização' })
+    expect(within(dialog).getByRole('button', { name: /Usar aqui/ })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pré-visualização' })).toBeNull())
+    vi.unstubAllGlobals()
+  })
+})

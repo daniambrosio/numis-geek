@@ -11,7 +11,7 @@ import {
   type AccountOut, type CreditCardOut, type FileOut, type FinancialInstitutionOut, type SnapshotOut,
   type UserOut,
 } from '../lib/api'
-import { suggestTarget } from '../lib/filesInbox'
+import { periodRange, suggestTarget } from '../lib/filesInbox'
 
 const me: UserOut = {
   id: 'u1', email: 'd@x.com', name: 'Dani', role: 'admin',
@@ -183,6 +183,36 @@ describe('Files page (spec 86)', () => {
     expect(await screen.findByTestId('file-related-note')).toHaveTextContent(/Fechamento nov\/26 · Wise\. Este é outro arquivo/)
   })
 
+  it('paginação: carrega 50 e "Carregar mais" busca o resto', async () => {
+    const page1 = Array.from({ length: 50 }, (_, i) => fileOut({ id: `p${i}`, filename: `p${i}.pdf` }))
+    vi.mocked(api.listFiles).mockImplementation(params =>
+      Promise.resolve(params?.offset ? [fileOut({ id: 'p50', filename: 'p50.pdf' })] : page1))
+    renderPage()
+    await screen.findByText('p0.pdf')
+    expect(api.listFiles).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, inbox: true }))
+    await userEvent.click(screen.getByRole('button', { name: /Carregar mais/ }))
+    expect(await screen.findByText('p50.pdf')).toBeInTheDocument()
+    expect(api.listFiles).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, offset: 50 }))
+    expect(screen.queryByRole('button', { name: /Carregar mais/ })).toBeNull()
+  })
+
+  it('filtro "Enviados em" vai para a busca', async () => {
+    renderPage()
+    await screen.findByTestId('file-row')
+    await userEvent.selectOptions(screen.getByLabelText('Enviados em'), 'prev_month')
+    await waitFor(() => expect(api.listFiles).toHaveBeenLastCalledWith(
+      expect.objectContaining({ uploaded_from: expect.any(String), uploaded_to: expect.any(String) })))
+  })
+
+  it('sysadmin com um workspace só não vê o seletor de workspace', async () => {
+    vi.mocked(api.me).mockResolvedValue({ ...me, role: 'sysadmin' })
+    vi.spyOn(api, 'listWorkspaces').mockResolvedValue([{ id: 'ws1', name: 'Família' }] as never)
+    renderPage()
+    await screen.findByTestId('file-row')
+    await waitFor(() => expect(api.listWorkspaces).toHaveBeenCalled())
+    expect(screen.queryByLabelText('Workspace')).toBeNull()
+  })
+
   it('apagar bloqueado mostra o que depende do arquivo', async () => {
     vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
       message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',
@@ -257,5 +287,17 @@ describe('suggestTarget (spec 86)', () => {
 
   it('tipo escolhido pelo user vence a classificação', () => {
     expect(suggestTarget(fileOut({ doc_type: 'RECEIPT' }), ctx)).toBeNull()
+  })
+})
+
+
+describe('periodRange', () => {
+  const now = new Date(2026, 11, 1, 10)  // 01/12/2026
+  it('intervalos de envio', () => {
+    expect(periodRange('', now)).toEqual({})
+    expect(periodRange('today', now)).toEqual({ uploaded_from: '2026-12-01' })
+    expect(periodRange('7d', now)).toEqual({ uploaded_from: '2026-11-25' })
+    expect(periodRange('month', now)).toEqual({ uploaded_from: '2026-12-01' })
+    expect(periodRange('prev_month', now)).toEqual({ uploaded_from: '2026-11-01', uploaded_to: '2026-11-30' })
   })
 })

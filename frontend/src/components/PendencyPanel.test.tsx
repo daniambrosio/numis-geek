@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import PendencyPanel, { groupPendenciesByFI } from './PendencyPanel'
-import type { AssetOut, SnapshotPendencyOut } from '../lib/api'
+import { api, type AssetOut, type SnapshotPendencyOut } from '../lib/api'
 
 function makePendency(overrides: Partial<SnapshotPendencyOut> = {}): SnapshotPendencyOut {
   return {
@@ -190,5 +190,54 @@ describe('PendencyPanel', () => {
     // Grupos com pendência aberta continuam primeiro.
     expect(groups[0].name).toBe('XP')
     expect(groups.filter(g => g.name === 'XP')).toHaveLength(1)
+  })
+})
+
+
+describe('PendencyPanel — etapas do fechamento (feedback 2026-12-01)', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'listFinancialInstitutions').mockResolvedValue([
+      { id: 'fi-xp', short_name: 'XP' }, { id: 'fi-cb', short_name: 'Coinbase' }, { id: 'fi-w', short_name: 'Wise' },
+    ] as never)
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([
+      { id: 'a1', institution_id: 'fi-w', purpose: 'income' },
+    ] as never)
+    vi.spyOn(api, 'listSnapshotExtractions').mockResolvedValue([
+      { id: 'j1', attachment_id: 'x', institution_id: 'fi-cb', source_hint: 'BROKER_INCOME', status: 'CONFIRMED', created_at: '' },
+    ] as never)
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+  })
+
+  function renderWithFis() {
+    return render(wrap(<PendencyPanel
+      snapshotId="snap-1"
+      pendencies={[makePendency({ asset_institution_short_name: 'XP', action_type: 'EDIT_PRICE', reason: 'MANUAL' as never })]}
+      assetById={new Map()}
+      pendingTotal={1} totalAssetsCount={5} resolvedAssets={4}
+      periodEndDate="2026-11-30"
+      onResolved={() => {}}
+      snapshotFiNames={['XP', 'Coinbase', 'Wise']}
+    />))
+  }
+
+  it('etapa 1: instituição pendente aberta, resolvida fechada e marcada ok', async () => {
+    renderWithFis()
+    expect(screen.getByTestId('closing-step-positions')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('group-status-XP')).toHaveTextContent('1 sem valor')
+    expect(screen.getByTestId('group-status-Coinbase')).toHaveTextContent('valores ok')
+    expect(screen.getByTestId('pendency-group-toggle-XP')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('pendency-group-toggle-Coinbase')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('etapa 2: status de proventos por instituição, lançadas por último', async () => {
+    renderWithFis()
+    fireEvent.click(screen.getByTestId('closing-step-income'))
+    await waitFor(() => expect(screen.getByTestId('group-status-Coinbase')).toHaveTextContent('proventos lançados'))
+    expect(screen.getByTestId('group-status-Wise')).toHaveTextContent('arquivo anexado')
+    expect(screen.getByTestId('group-status-XP')).toHaveTextContent('sem arquivo de proventos')
+    expect(screen.getByTestId('closing-step-income')).toHaveTextContent('1 de 3 instituições lançadas')
+    const order = screen.getAllByTestId(/^pendency-group-(?!toggle)/).map(el => el.getAttribute('data-testid'))
+    expect(order[order.length - 1]).toBe('pendency-group-Coinbase')
+    expect(screen.queryByText('Posições do mês')).toBeNull()   // etapa 2 só mostra proventos
   })
 })
