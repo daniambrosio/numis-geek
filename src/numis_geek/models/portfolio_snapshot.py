@@ -198,3 +198,26 @@ class SnapshotPendency(Base):
         Index("ix_pendency_snapshot", "snapshot_id"),
         UniqueConstraint("snapshot_id", "asset_id", name="ux_pendency_snap_asset"),
     )
+
+
+class SnapshotIncomeCheck(Base):
+    """Etapa 2 do fechamento (proventos): o user marca que um custodiante
+    não teve proventos no mês, para o bloco contar como concluído sem
+    arquivo/extração (feedback 2026-12-01)."""
+    __tablename__ = "snapshot_income_check"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    snapshot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("portfolio_snapshot.id", ondelete="CASCADE"), nullable=False,
+    )
+    institution_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("financial_institution.id"), nullable=False,
+    )
+    # Só "none" (sem proventos no mês) por enquanto.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "institution_id", name="uq_snapshot_income_check"),
+    )

@@ -34,6 +34,7 @@ from numis_geek.models.portfolio_snapshot import (
     SnapshotPendency,
     SnapshotSource,
     SnapshotStatus,
+    SnapshotIncomeCheck,
 )
 from numis_geek.models.user import User, UserRole
 from numis_geek.services import extraction as extraction_service
@@ -906,6 +907,71 @@ def list_snapshot_pendencies(
     rows = list_pendencies(db, snapshot_id)
     prev_snap = _previous_closed_snapshot(db, snap)
     return [_hydrate_pendency(db, p, snap=snap, prev_snap=prev_snap) for p in rows]
+
+
+class IncomeCheckOut(BaseModel):
+    institution_id: str
+    status: str
+    created_at: str
+
+
+def _snap_for_user(db: Session, snapshot_id: str, current_user: UserContext) -> PortfolioSnapshot:
+    snap = db.get(PortfolioSnapshot, snapshot_id)
+    if not snap or snap.workspace_id != _workspace_id(current_user):
+        raise HTTPException(status_code=404, detail="Not found")
+    return snap
+
+
+@router.get("/{snapshot_id}/income-checks", response_model=list[IncomeCheckOut])
+def list_income_checks(
+    snapshot_id: str,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: UserContext = Depends(get_current_user),
+):
+    """Etapa 2 do fechamento: custodiantes marcados "sem proventos este mês"."""
+    _snap_for_user(db, snapshot_id, current_user)
+    rows = db.query(SnapshotIncomeCheck).filter(SnapshotIncomeCheck.snapshot_id == snapshot_id).all()
+    return [IncomeCheckOut(institution_id=r.institution_id, status=r.status,
+                           created_at=r.created_at.isoformat()) for r in rows]
+
+
+@router.put("/{snapshot_id}/income-checks/{institution_id}", response_model=IncomeCheckOut)
+def set_income_check(
+    snapshot_id: str,
+    institution_id: str,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: UserContext = Depends(get_current_user),
+):
+    snap = _snap_for_user(db, snapshot_id, current_user)
+    if snap.status == SnapshotStatus.CLOSED:
+        raise HTTPException(status_code=409, detail="Fechamento já está fechado.")
+    if db.get(FinancialInstitution, institution_id) is None:
+        raise HTTPException(status_code=404, detail="Instituição não encontrada.")
+    row = db.query(SnapshotIncomeCheck).filter(
+        SnapshotIncomeCheck.snapshot_id == snapshot_id,
+        SnapshotIncomeCheck.institution_id == institution_id,
+    ).first()
+    if row is None:
+        row = SnapshotIncomeCheck(snapshot_id=snapshot_id, institution_id=institution_id,
+                                  status="none", created_by=current_user.user_id)
+        db.add(row)
+        db.flush()
+    return IncomeCheckOut(institution_id=row.institution_id, status=row.status,
+                          created_at=row.created_at.isoformat())
+
+
+@router.delete("/{snapshot_id}/income-checks/{institution_id}", status_code=status.HTTP_204_NO_CONTENT)
+def clear_income_check(
+    snapshot_id: str,
+    institution_id: str,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: UserContext = Depends(get_current_user),
+):
+    _snap_for_user(db, snapshot_id, current_user)
+    db.query(SnapshotIncomeCheck).filter(
+        SnapshotIncomeCheck.snapshot_id == snapshot_id,
+        SnapshotIncomeCheck.institution_id == institution_id,
+    ).delete()
 
 
 @router.post("/{snapshot_id}/confirm", response_model=SnapshotOut)

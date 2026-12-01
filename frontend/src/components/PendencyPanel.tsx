@@ -160,12 +160,18 @@ export default function PendencyPanel({
   // Status de proventos por instituição: anexos do bloco + jobs aplicados.
   const [slotFiles, setSlotFiles] = useState<AttachmentOut[]>([])
   const [jobs, setJobs] = useState<BulkExtractionJobSummary[]>([])
+  const [noIncome, setNoIncome] = useState<Set<string>>(new Set())
+  const [statusTick, setStatusTick] = useState(0)
+  const [checkBusy, setCheckBusy] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
     const load = () => {
       Promise.all([api.listSnapshotAttachments(snapshotId), api.listSnapshotExtractions(snapshotId)])
         .then(([as_, js]) => { if (!cancelled) { setSlotFiles(as_); setJobs(js) } })
         .catch(() => { /* status é acessório */ })
+      api.listIncomeChecks(snapshotId)
+        .then(rows => { if (!cancelled) setNoIncome(new Set(rows.filter(r => r.status === 'none').map(r => r.institution_id))) })
+        .catch(() => { /* idem */ })
     }
     load()
     window.addEventListener(FILES_CHANGED_EVENT, load)
@@ -175,13 +181,29 @@ export default function PendencyPanel({
       window.removeEventListener(FILES_CHANGED_EVENT, load)
       window.removeEventListener('focus', load)
     }
-  }, [snapshotId, pendencies])
-  function incomeStatus(fiId: string): 'done' | 'file' | 'none' {
+  }, [snapshotId, pendencies, statusTick])
+  function incomeStatus(fiId: string): 'done' | 'skipped' | 'file' | 'none' {
     if (jobs.some(j => j.institution_id === fiId && j.source_hint === 'BROKER_INCOME' && j.status === 'CONFIRMED')) {
       return 'done'
     }
+    if (noIncome.has(fiId)) return 'skipped'
     return slotFiles.some(a => a.institution_id === fiId && a.purpose === 'income') ? 'file' : 'none'
   }
+  async function toggleNoIncome(fiId: string, mark: boolean) {
+    setCheckBusy(fiId)
+    try {
+      if (mark) await api.setIncomeCheck(snapshotId, fiId)
+      else await api.clearIncomeCheck(snapshotId, fiId)
+      setNoIncome(prev => {
+        const next = new Set(prev)
+        if (mark) next.add(fiId); else next.delete(fiId)
+        return next
+      })
+    } catch { /* o status volta no próximo load */ } finally {
+      setCheckBusy(null)
+    }
+  }
+  const handleResolved = () => { setStatusTick(t => t + 1); onResolved() }
 
   // Spec 58 — load FIs to map group name → id so each per-FI group can
   // pass institutionId to its own BulkAttachmentManager.
@@ -259,7 +281,7 @@ export default function PendencyPanel({
       {/* Etapas do fechamento (feedback 2026-12-01): 1) valores, 2) proventos. */}
       {(() => {
         const fiGroups = groups.filter(g => fiIdByShortName.get(g.name))
-        const incomeDone = fiGroups.filter(g => incomeStatus(fiIdByShortName.get(g.name)!) === 'done').length
+        const incomeDone = fiGroups.filter(g => ['done', 'skipped'].includes(incomeStatus(fiIdByShortName.get(g.name)!))).length
         const tabs: { k: 'positions' | 'income'; n: string; title: string; sub: string; ok: boolean }[] = [
           { k: 'positions', n: '1', title: 'Valores dos ativos',
             sub: pendingTotal > 0 ? `${pendingTotal} pendente${pendingTotal === 1 ? '' : 's'}` : 'tudo atualizado',
@@ -293,13 +315,13 @@ export default function PendencyPanel({
         {(step === 'positions' ? groups : groups
           .filter(g => fiIdByShortName.get(g.name))
           .map(g => ({ g, st: incomeStatus(fiIdByShortName.get(g.name)!) }))
-          .sort((a, b) => Number(a.st === 'done') - Number(b.st === 'done') || a.g.name.localeCompare(b.g.name))
+          .sort((a, b) => Number(a.st === 'done' || a.st === 'skipped') - Number(b.st === 'done' || b.st === 'skipped') || a.g.name.localeCompare(b.g.name))
           .map(x => x.g)
         ).map(g => {
           const fiId = fiIdByShortName.get(g.name) ?? null
           const hasOpen = g.openItems.length > 0
           const inc = fiId ? incomeStatus(fiId) : 'none'
-          const done = step === 'positions' ? !hasOpen : inc === 'done'
+          const done = step === 'positions' ? !hasOpen : (inc === 'done' || inc === 'skipped')
           const expanded = isExpanded(g.name, done)
           const status = step === 'positions'
             ? (hasOpen
@@ -307,7 +329,9 @@ export default function PendencyPanel({
                 : { text: 'valores ok', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' })
             : inc === 'done'
               ? { text: 'proventos lançados', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' }
-              : inc === 'file'
+              : inc === 'skipped'
+                ? { text: 'sem proventos no mês', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' }
+                : inc === 'file'
                 ? { text: 'arquivo anexado · falta extrair/aplicar', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
                 : { text: 'sem arquivo de proventos', cls: 'bg-gray-500/10 text-gray-500' }
           return (
@@ -343,10 +367,29 @@ export default function PendencyPanel({
                   <BulkAttachmentManager
                     snapshotId={snapshotId}
                     pendencies={pendencies}
-                    onResolved={onResolved}
+                    onResolved={handleResolved}
                     institutionId={fiId}
                     purpose={step === 'income' && fiId ? 'income' : 'positions'}
                   />
+                  {step === 'income' && fiId && inc !== 'done' && (
+                    <div className="flex items-center justify-end gap-2 text-[11px]">
+                      {inc === 'skipped' ? (
+                        <>
+                          <span className="text-emerald-700 dark:text-emerald-300">Marcado: sem proventos este mês.</span>
+                          <button type="button" disabled={checkBusy === fiId} onClick={() => void toggleNoIncome(fiId, false)}
+                            className="text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 underline disabled:opacity-50">
+                            Desfazer
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" disabled={checkBusy === fiId} onClick={() => void toggleNoIncome(fiId, true)}
+                          data-testid={`no-income-${g.name}`}
+                          className="h-7 px-2.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50">
+                          Sem proventos este mês
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {step === 'positions' && hasOpen && (
                     <div className="space-y-2">
                       {g.openItems.map(p => (

@@ -2044,3 +2044,70 @@ def test_two_lines_on_same_asset_are_not_auto_applied(db):
     assert preview.bulk_detail.applied == []
     assert {o["ticker"] for o in preview.bulk_detail.orphan} == {"Saldo em conta USD", "Saldo em conta BRL"}
     assert any("mesmo ativo" in e for e in preview.errors)
+
+
+from numis_geek.models.extraction_job import ExtractionJob  # noqa: E402
+
+
+def _fi_of(db, asset_id):
+    a = db.get(Asset, asset_id)
+    return db.get(Account, a.account_id).financial_institution_id
+
+
+def test_scoped_lone_orphan_pairs_with_lone_pendency(db):
+    """Feedback 2026-12-01 — bloco do custodiante: 1 linha sem ativo no
+    extrato + 1 único ativo pendente daquele custodiante = mesmo ativo
+    (print do Santander com nome diferente do cadastro)."""
+    w = _world(db)
+    payload = {"positions": [
+        {"ticker_raw": "Conta Global Investimentos", "quantity": 1, "unit_price": 210.5,
+         "market_value": 210.5, "confidence": 0.8},
+    ]}
+    job_id = _make_bulk_job(db, w["ws_id"], w["snap_id"], w["user_id"], payload)
+    job = db.get(ExtractionJob, job_id)
+    job.institution_id = _fi_of(db, w["aapl_id"])   # Avenue: só AAPL pendente
+    db.get(Asset, w["aapl_id"]).asset_class = AssetClass.PRIVATE_PENSION   # ativo de valor (ex.: PGBL)
+    db.flush()
+    result = extraction_service.confirm_extraction(
+        db, job_id=job_id, user_id=w["user_id"], user_email="bulk@test.com",
+    )
+    assert result.applied_count == 1
+    assert {a["pendency_id"] for a in result.bulk_detail.applied} == {w["pen_aapl"]}
+    assert result.bulk_detail.orphan == []
+    assert any("único ativo pendente" in e for e in result.errors)
+
+
+def test_scoped_lone_orphan_stays_orphan_with_two_pendencies(db):
+    w = _world(db)
+    payload = {"positions": [
+        {"ticker_raw": "Fundo Genérico Qualquer", "quantity": 1, "unit_price": 99.0,
+         "market_value": 99.0, "confidence": 0.8},
+    ]}
+    job_id = _make_bulk_job(db, w["ws_id"], w["snap_id"], w["user_id"], payload)
+    job = db.get(ExtractionJob, job_id)
+    job.institution_id = _fi_of(db, w["petr_id"])   # XP: PETR4 e ITUB4 pendentes
+    db.flush()
+    result = extraction_service.confirm_extraction(
+        db, job_id=job_id, user_id=w["user_id"], user_email="bulk@test.com",
+    )
+    assert result.applied_count == 0
+    assert len(result.bulk_detail.orphan) == 1
+
+
+def test_scoped_lone_orphan_does_not_pair_with_stock(db):
+    """Ação/ETF casam por ticker — sobrar 1 linha e 1 ação pendente não é
+    motivo para chutar."""
+    w = _world(db)
+    payload = {"positions": [
+        {"ticker_raw": "Conta Global Investimentos", "quantity": 1, "unit_price": 210.5,
+         "market_value": 210.5, "confidence": 0.8},
+    ]}
+    job_id = _make_bulk_job(db, w["ws_id"], w["snap_id"], w["user_id"], payload)
+    job = db.get(ExtractionJob, job_id)
+    job.institution_id = _fi_of(db, w["aapl_id"])   # AAPL continua STOCK
+    db.flush()
+    result = extraction_service.confirm_extraction(
+        db, job_id=job_id, user_id=w["user_id"], user_email="bulk@test.com",
+    )
+    assert result.applied_count == 0
+    assert len(result.bulk_detail.orphan) == 1

@@ -1293,6 +1293,58 @@ def _classify_bulk_extract(
     manual_mappings: dict[str, str] | None = None,
     manual_prices: dict[str, float] | None = None,
     manual_modes: dict[str, str] | None = None,
+) -> tuple[list[dict], "BulkApplyDetail", list[str]]:
+    """Classifica e, no bloco de um custodiante, casa sozinho o par óbvio:
+    sobrou exatamente 1 linha do extrato sem ativo e exatamente 1 ativo do
+    custodiante pendente → são o mesmo (feedback 2026-12-01: print do
+    Santander "PGBL Santander Previdência" × único ativo "PGBL Flexprev XVI
+    RF 5086" ficava órfão). Mapeamento manual do user sempre vence."""
+    kw = dict(institution_short_name=institution_short_name, manual_prices=manual_prices,
+              manual_modes=manual_modes)
+    plan, detail, errors = _classify_bulk_extract_once(
+        db, job, payload, manual_mappings=manual_mappings, **kw,
+    )
+    if (
+        job.institution_id
+        and len(detail.orphan) == 1
+        and len(detail.pendency_not_in_extract) == 1
+    ):
+        orphan = detail.orphan[0]
+        pend = detail.pendency_not_in_extract[0]
+        key = orphan.get("ticker")
+        pend_asset = db.get(Asset, pend["asset_id"])
+        if (
+            key
+            and not (manual_mappings or {}).get(key)
+            # Só ativo de valor (previdência, fundo, renda fixa, saldo): ação/
+            # ETF/cripto têm ticker e casam pelo nome — nada de chute.
+            and pend_asset is not None
+            and pend_asset.asset_class is not None
+            and pend_asset.asset_class not in _COTADO_CLASSES
+            # Linha que é ativo conhecido em outro custodiante (ex.: PETR4 no
+            # bloco da Avenue) não é "o ativo daqui com outro nome".
+            and _resolve_asset_by_ticker_or_name(db, job.workspace_id, key) is None
+        ):
+            plan2, detail2, errors2 = _classify_bulk_extract_once(
+                db, job, payload,
+                manual_mappings={**(manual_mappings or {}), key: pend["pendency_id"]}, **kw,
+            )
+            if any(a.get("pendency_id") == pend["pendency_id"] for a in detail2.applied):
+                errors2.append(
+                    f"{key}: casado com {pend['asset_name']} por ser o único ativo pendente "
+                    f"da instituição e a única linha sem ativo no extrato — confira o valor."
+                )
+                return plan2, detail2, errors2
+    return plan, detail, errors
+
+
+def _classify_bulk_extract_once(
+    db: Session, job: ExtractionJob, payload: dict,
+    *,
+    institution_short_name: str | None = None,
+    manual_mappings: dict[str, str] | None = None,
+    manual_prices: dict[str, float] | None = None,
+    manual_modes: dict[str, str] | None = None,
 ) -> tuple[
     list[dict],  # apply_plan: items the writer must process (incl. pendency, asset, price, mode)
     BulkApplyDetail,

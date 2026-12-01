@@ -206,6 +206,7 @@ describe('PendencyPanel — etapas do fechamento (feedback 2026-12-01)', () => {
       { id: 'j1', attachment_id: 'x', institution_id: 'fi-cb', source_hint: 'BROKER_INCOME', status: 'CONFIRMED', created_at: '' },
     ] as never)
     vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    vi.spyOn(api, 'listIncomeChecks').mockResolvedValue([])
   })
 
   function renderWithFis() {
@@ -240,4 +241,16 @@ describe('PendencyPanel — etapas do fechamento (feedback 2026-12-01)', () => {
     expect(order[order.length - 1]).toBe('pendency-group-Coinbase')
     expect(screen.queryByText('Posições do mês')).toBeNull()   // etapa 2 só mostra proventos
   })
+
+  it('etapa 2: "Sem proventos este mês" marca o custodiante como concluído', async () => {
+    const put = vi.spyOn(api, 'setIncomeCheck').mockResolvedValue({ institution_id: 'fi-xp', status: 'none', created_at: '' })
+    renderWithFis()
+    fireEvent.click(screen.getByTestId('closing-step-income'))
+    await waitFor(() => expect(screen.getByTestId('group-status-XP')).toHaveTextContent('sem arquivo de proventos'))
+    fireEvent.click(screen.getByTestId('no-income-XP'))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('snap-1', 'fi-xp'))
+    await waitFor(() => expect(screen.getByTestId('group-status-XP')).toHaveTextContent('sem proventos no mês'))
+    expect(screen.getByTestId('closing-step-income')).toHaveTextContent('2 de 3 instituições lançadas')
+  })
+
 })
