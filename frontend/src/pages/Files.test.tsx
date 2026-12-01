@@ -111,6 +111,25 @@ describe('Files page (spec 86)', () => {
     )
   })
 
+  it('sugerir destino sem resultado explica o que fazer', async () => {
+    const base = fileOut().classification!
+    const other = fileOut({
+      doc_type: 'OTHER',
+      classification: { ...base, doc_type: 'OTHER', account_id: null, institution_id: 'fi-xp', summary: 'Print do app: saldo' },
+    })
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ doc_type: null, classification: null })])
+    vi.spyOn(api, 'classifyFile').mockResolvedValue(other)
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    vi.mocked(api.listFiles).mockResolvedValue([other])
+    await userEvent.click(within(row).getByRole('button', { name: /Sugerir destino/ }))
+    expect(await screen.findByTestId('files-notice')).toHaveTextContent(/não achei um destino automático/)
+    expect(await screen.findByTestId('file-no-suggestion')).toHaveTextContent(/Sem destino automático · Print do app: saldo/)
+    await userEvent.click(within(screen.getByTestId('file-row')).getByRole('button', { name: 'Escolher destino' }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher destino' })
+    expect(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/)).toBeChecked()
+  })
+
   it('apagar bloqueado mostra o que depende do arquivo', async () => {
     vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
       message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',

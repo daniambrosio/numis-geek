@@ -175,8 +175,13 @@ export default function Files() {
 
   async function classify(f: FileOut) {
     setBusyId(f.id)
+    setNotice(null)
     try {
-      await api.classifyFile(f.id)
+      const out = await api.classifyFile(f.id)
+      const s = suggestTarget(out, ctx)
+      setNotice(s
+        ? { text: `“${out.filename}”: sugestão pronta — ${s.label}. Confira e clique em Confirmar.` }
+        : { text: `“${out.filename}”: não achei um destino automático. Clique em Escolher destino e diga para onde vai.` })
       reload()
     } catch (e) {
       setNotice({ text: e instanceof Error ? e.message : 'Erro ao classificar.', error: true })
@@ -434,9 +439,14 @@ function FileRow({
                   className="h-7 px-2.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] disabled:opacity-50 inline-flex items-center gap-1">
                   {busy && <Loader2 className="w-3 h-3 animate-spin" />} Confirmar
                 </button>
+                {c?.reason && <span className="basis-full text-[11px] text-gray-500" data-testid="file-suggestion-reason">{c.reason}</span>}
               </>
             ) : c ? (
-              <span className="text-gray-500">{c.summary || 'Sem sugestão de destino.'}</span>
+              <span className="text-gray-600 dark:text-gray-400" data-testid="file-no-suggestion">
+                <span className="font-medium text-amber-600 dark:text-amber-400">Sem destino automático</span>
+                {c.summary && <> · {c.summary}</>}
+                {' — escolha para onde vai.'}
+              </span>
             ) : (
               <button type="button" disabled={busy} onClick={onClassify}
                 className="text-indigo-500 hover:text-indigo-400 inline-flex items-center gap-1 disabled:opacity-50">
@@ -444,9 +454,17 @@ function FileRow({
               </button>
             )}
             <button type="button" disabled={busy} onClick={onChoose}
-              className="h-7 px-2.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-[11px] hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50">
+              className={`h-7 px-2.5 rounded-md text-[11px] disabled:opacity-50 ${c && !suggestion
+                ? 'bg-indigo-500 hover:bg-indigo-400 text-white'
+                : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'}`}>
               Escolher destino
             </button>
+            {c && !suggestion && (
+              <button type="button" disabled={busy} onClick={onClassify}
+                className="text-[11px] text-gray-500 hover:text-indigo-500 inline-flex items-center gap-1 disabled:opacity-50">
+                {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Classificar de novo
+              </button>
+            )}
           </div>
         )}
         {!file.in_inbox && (
@@ -506,7 +524,11 @@ function DestinationModal({ file, ctx, suggestion, busy, onCancel, onConfirm }: 
   const initialDoc = file.doc_type ?? file.classification?.doc_type ?? null
   const [doc, setDoc] = useState<FileDocType | ''>(initialDoc ?? '')
   const [dest, setDest] = useState<DestKind>(
-    (suggestion?.target.type as DestKind | undefined) ?? defaultDest(initialDoc),
+    (suggestion?.target.type as DestKind | undefined)
+      // Instituição reconhecida sem conta/cartão (ex.: print de saldo) → fechamento.
+      ?? ((initialDoc === 'OTHER' || !initialDoc) && file.classification?.institution_id
+        && !file.classification.account_id && !file.classification.credit_card_account_id
+        ? 'snapshot' : defaultDest(initialDoc)),
   )
   const [accountId, setAccountId] = useState(
     suggestion?.target.type === 'account' ? suggestion.target.id : file.classification?.account_id ?? accounts[0]?.id ?? '',
