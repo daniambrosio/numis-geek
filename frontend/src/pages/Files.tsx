@@ -22,7 +22,7 @@ import {
 import AppLayout from '../components/AppLayout'
 import { Card, INPUT_CLS, PageHeader } from '../components/ui'
 import {
-  DOC_TYPE_LABEL, DOC_TYPES, FILES_CHANGED_EVENT, monthLabel, noSuggestionReason, notifyFilesChanged, suggestTarget,
+  DOC_TYPE_LABEL, DOC_TYPES, FILES_CHANGED_EVENT, monthLabel, notifyFilesChanged, suggestTarget,
   uploadToInbox, type RoutingContext, type Suggestion,
 } from '../lib/filesInbox'
 import { useEscapeKey } from '../lib/useEscapeKey'
@@ -176,12 +176,7 @@ export default function Files() {
   async function classify(f: FileOut) {
     setBusyId(f.id)
     try {
-      const out = await api.classifyFile(f.id)
-      const s = suggestTarget(out, ctx)
-      const kind = out.doc_type ? DOC_TYPE_LABEL[out.doc_type] : 'Outro'
-      setNotice(s
-        ? { text: `Sugestão pronta pra ${out.filename}: ${s.label}. Confira e clique em Confirmar.` }
-        : { text: `Classifiquei ${out.filename} como ${kind}. ${noSuggestionReason(out, ctx)} Use "Escolher destino".` })
+      await api.classifyFile(f.id)
       reload()
     } catch (e) {
       setNotice({ text: e instanceof Error ? e.message : 'Erro ao classificar.', error: true })
@@ -341,7 +336,6 @@ export default function Files() {
                 key={f.id}
                 file={f}
                 suggestion={suggestTarget(f, ctx)}
-                reason={noSuggestionReason(f, ctx)}
                 busy={busyId === f.id}
                 onConfirm={s => void route(f, s.target, s.docType)}
                 onChoose={() => setRouting(f)}
@@ -378,11 +372,10 @@ export default function Files() {
 }
 
 function FileRow({
-  file, suggestion, reason, busy, onConfirm, onChoose, onClassify, onOpen, onDownload, onDelete, onUnlink,
+  file, suggestion, busy, onConfirm, onChoose, onClassify, onOpen, onDownload, onDelete, onUnlink,
 }: {
   file: FileOut
   suggestion: Suggestion | null
-  reason: string
   busy: boolean
   onConfirm: (s: Suggestion) => void
   onChoose: () => void
@@ -443,14 +436,7 @@ function FileRow({
                 </button>
               </>
             ) : c ? (
-              <span className="text-gray-500" data-testid="file-no-suggestion">
-                {c.summary && <>{c.summary}. </>}
-                <span className="text-amber-600 dark:text-amber-400">{reason} Escolha o destino ao lado.</span>{' '}
-                <button type="button" disabled={busy} onClick={onClassify}
-                  className="text-indigo-500 hover:text-indigo-400 inline-flex items-center gap-1 disabled:opacity-50">
-                  {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Sugerir de novo
-                </button>
-              </span>
+              <span className="text-gray-500">{c.summary || 'Sem sugestão de destino.'}</span>
             ) : (
               <button type="button" disabled={busy} onClick={onClassify}
                 className="text-indigo-500 hover:text-indigo-400 inline-flex items-center gap-1 disabled:opacity-50">

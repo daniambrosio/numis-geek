@@ -404,14 +404,12 @@ def target_route(db: Session, target_type: AttachmentSourceType, target_id: str)
 # ── classification (LLM) ─────────────────────────────────────────────────────
 
 CLASSIFIER_MODEL = "claude-haiku-5-5"
-CLASSIFIER_PROMPT_VERSION = "files-v2"
+CLASSIFIER_PROMPT_VERSION = "files-v1"
 _CLASSIFY_TEXT_CAP = 12_000
 
 _CLASSIFY_SYSTEM = """Você classifica documentos financeiros pessoais de um investidor brasileiro.
 Responda SOMENTE um objeto JSON, sem texto fora dele, com as chaves:
-- "doc_type": um de BROKER_POSITION (extrato de posições/custódia de corretora, OU
-  print/extrato de SALDO ou posição numa instituição — app de banco, corretora,
-  Wise, Nomad, caixinhas/jars, saldo em USD etc.; é o que entra no fechamento mensal),
+- "doc_type": um de BROKER_POSITION (extrato de posições/custódia de corretora),
   BROKER_INCOME (extrato de proventos/dividendos/rendimentos), TRADE_NOTE (nota de
   corretagem), BANK_STATEMENT (extrato de conta corrente), CARD_INVOICE (fatura de
   cartão de crédito), RECEIPT (comprovante de pagamento/transferência/Pix/compra),
@@ -496,12 +494,6 @@ def classify(db: Session, att: Attachment) -> dict:
     from numis_geek.integrations.llm import get_llm_client, parse_json_block
     from numis_geek.services.extraction import ExtractionError, _read_attachment_payload
 
-    # O tipo que o próprio classificador colocou pode ser trocado numa nova
-    # classificação; o que o usuário escolheu, não.
-    prev = att.classification or {}
-    machine_set = att.doc_type is None or (
-        prev.get("doc_type") is not None and att.doc_type.value == prev.get("doc_type")
-    )
     ctx = _classification_context(db, att.workspace_id)
     try:
         payload = _read_attachment_payload(att)
@@ -535,7 +527,7 @@ def classify(db: Session, att: Attachment) -> dict:
     result["prompt_version"] = CLASSIFIER_PROMPT_VERSION
     att.classification = result
     att.classified_at = datetime.now(timezone.utc)
-    if machine_set:
+    if att.doc_type is None:
         att.doc_type = FileDocType(result["doc_type"])
     db.flush()
     return result

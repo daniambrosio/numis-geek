@@ -81,23 +81,6 @@ describe('Files page (spec 86)', () => {
     expect(within(notice).getByRole('link', { name: 'Revisar' })).toHaveAttribute('href', '/accounts/acc1')
   })
 
-  it('sem destino automático: explica o motivo e avisa o resultado de "Sugerir de novo"', async () => {
-    const other = fileOut({
-      doc_type: 'OTHER',
-      classification: { ...fileOut().classification!, doc_type: 'OTHER', account_id: null, summary: 'Print do app Wise' },
-    })
-    vi.mocked(api.listFiles).mockResolvedValue([other])
-    vi.spyOn(api, 'classifyFile').mockResolvedValue(other)
-    renderPage()
-    const hint = await screen.findByTestId('file-no-suggestion')
-    expect(hint).toHaveTextContent('Print do app Wise')
-    expect(hint).toHaveTextContent('Esse tipo não tem destino automático')
-    await userEvent.click(within(hint).getByRole('button', { name: /Sugerir de novo/ }))
-    const notice = await screen.findByTestId('files-notice')
-    expect(notice).toHaveTextContent('como Outro')
-    expect(notice).toHaveTextContent('Escolher destino')
-  })
-
   it('escolher destino: modal pré-preenchido, fecha no ESC', async () => {
     renderPage()
     const row = await screen.findByTestId('file-row')

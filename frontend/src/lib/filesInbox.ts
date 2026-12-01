@@ -151,22 +151,3 @@ export function suggestTarget(file: FileOut, ctx: RoutingContext): Suggestion | 
   return null
 }
 
-/** Por que não há sugestão — pra dizer ao usuário o que aconteceu e o que fazer. */
-export function noSuggestionReason(file: FileOut, ctx: RoutingContext): string {
-  const c = file.classification
-  if (!c) return ''
-  const doc = file.doc_type ?? c.doc_type
-  const fi = c.institution_id ? ctx.institutions.find(f => f.id === c.institution_id) : undefined
-  switch (doc) {
-    case 'BANK_STATEMENT':
-      return 'Não identifiquei de qual conta é.'
-    case 'CARD_INVOICE':
-      return 'Não identifiquei de qual cartão é.'
-    case 'BROKER_POSITION':
-    case 'BROKER_INCOME':
-      if (!fi) return 'Não identifiquei a instituição.'
-      return 'Não achei um fechamento aberto pra esse mês.'
-    default:
-      return 'Esse tipo não tem destino automático.'
-  }
-}
