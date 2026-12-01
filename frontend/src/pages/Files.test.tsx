@@ -130,6 +130,35 @@ describe('Files page (spec 86)', () => {
     expect(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/)).toBeChecked()
   })
 
+  it('escolher destino: fechamento + custodiante + ativo do fechamento', async () => {
+    vi.spyOn(api, 'routeFile').mockResolvedValue({
+      file: fileOut({ in_inbox: false }), job_id: null, job_status: null, next_route: '/snapshots/2026-10',
+    })
+    const link = vi.spyOn(api, 'linkFile').mockResolvedValue(fileOut({ in_inbox: false }))
+    vi.spyOn(api, 'listSnapshotItems').mockResolvedValue([
+      { id: 'item-wise', asset_id: 'a-wise' }, { id: 'item-btg', asset_id: 'a-btg' },
+    ] as never)
+    vi.spyOn(api, 'listAssets').mockResolvedValue([
+      { id: 'a-wise', name: 'Saldo em Conta XP', ticker: null, financial_institution_id: 'fi-xp' },
+      { id: 'a-btg', name: 'CDB BTG', ticker: null, financial_institution_id: 'fi-btg' },
+    ] as never)
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ doc_type: null, classification: null })])
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    await userEvent.click(within(row).getByRole('button', { name: 'Escolher destino' }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher destino' })
+    await userEvent.click(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/))
+    await userEvent.selectOptions(within(dialog).getByLabelText('Custodiante'), 'fi-xp')
+    const item = await within(dialog).findByLabelText('Ativo no fechamento')
+    expect(item).toHaveValue('item-wise')                 // único ativo da XP já vem marcado
+    expect(within(item).queryByText('CDB BTG')).toBeNull() // de outro custodiante não aparece
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(link).toHaveBeenCalledWith('f1', { type: 'snapshot_item', id: 'item-wise' }))
+    expect(api.routeFile).toHaveBeenCalledWith(
+      'f1', { type: 'snapshot', id: 'snap-oct', institution_id: 'fi-xp', purpose: 'positions' }, null,
+    )
+  })
+
   it('apagar bloqueado mostra o que depende do arquivo', async () => {
     vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
       message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',

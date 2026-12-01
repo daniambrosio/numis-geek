@@ -207,6 +207,7 @@ def test_one_file_many_links_and_unlink_returns_to_inbox(client, seed):
     snap_link = next(l for l in body["links"] if l["target_type"] == "snapshot")
     assert snap_link["purpose"] == "positions" and snap_link["institution_id"] == seed["fi"]
     assert snap_link["route"] == "/snapshots/2026-10"
+    assert snap_link["label"] == "Fechamento out/26 · XP"
     # idempotente
     again = client.post(f"/api/files/{f['id']}/links", json={"target_type": "asset", "target_id": seed["asset"]},
                         headers=H(seed["tok"]))
@@ -495,3 +496,21 @@ def test_reclassify_replaces_auto_doc_type_but_not_users(client, seed):
     set_llm_client(FakeLLM({"doc_type": "BANK_STATEMENT"}))
     r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
     assert r.json()["doc_type"] == "BANK_STATEMENT"
+
+
+def test_snapshot_item_link_label_names_the_asset(client, seed):
+    from numis_geek.models.portfolio_snapshot import PortfolioSnapshotItem
+    db = Session_()
+    item_id = str(uuid.uuid4())
+    db.add(PortfolioSnapshotItem(id=item_id, snapshot_id=seed["snap"], asset_id=seed["asset"], quantity=1))
+    db.commit()
+    db.close()
+    f = _upload(client, seed["tok"]).json()
+    r = client.post(f"/api/files/{f['id']}/links", json={"target_type": "snapshot_item", "target_id": item_id},
+                    headers=H(seed["tok"]))
+    assert r.status_code == 201, r.text
+    link = r.json()["links"][0]
+    assert link["label"].startswith("Fechamento out/26 · ")
+    assert link["route"] == "/snapshots/2026-10"
+    legacy = client.get(f"/api/attachments?source_type=snapshot_item&source_id={item_id}", headers=H(seed["tok"]))
+    assert [a["id"] for a in legacy.json()] == [f["id"]]

@@ -17,7 +17,7 @@ import {
 import {
   api, ApiError, getToken,
   type AssetOut, type FileDependent, type FileDocType,
-  type FileOut, type FileTarget, type UserOut, type WorkspaceOut,
+  type FileOut, type FileTarget, type SnapshotItemOut, type UserOut, type WorkspaceOut,
 } from '../lib/api'
 import AppLayout from '../components/AppLayout'
 import { Card, INPUT_CLS, PageHeader } from '../components/ui'
@@ -190,11 +190,13 @@ export default function Files() {
     }
   }
 
-  async function route(f: FileOut, target: FileTarget, doc: FileDocType | null) {
+  async function route(f: FileOut, target: FileTarget, doc: FileDocType | null, extra?: FileTarget | null) {
     setBusyId(f.id)
     setNotice(null)
     try {
       const out = await api.routeFile(f.id, target, doc)
+      // Também no ativo do fechamento (aparece no "Editar" do item).
+      if (extra) await api.linkFile(f.id, extra)
       setRouting(null)
       if (out.job_status === 'EXTRACTED' && out.next_route) {
         setNotice({ text: 'Arquivo lido. A revisão está esperando na página de destino.', link: { to: out.next_route, label: 'Revisar' } })
@@ -362,7 +364,7 @@ export default function Files() {
           suggestion={suggestTarget(routing, ctx)}
           busy={busyId === routing.id}
           onCancel={() => setRouting(null)}
-          onConfirm={(target, doc) => void route(routing, target, doc)}
+          onConfirm={(target, doc, extra) => void route(routing, target, doc, extra)}
         />
       )}
       {deleting && (
@@ -513,7 +515,7 @@ function DestinationModal({ file, ctx, suggestion, busy, onCancel, onConfirm }: 
   suggestion: Suggestion | null
   busy: boolean
   onCancel: () => void
-  onConfirm: (target: FileTarget, doc: FileDocType | null) => void
+  onConfirm: (target: FileTarget, doc: FileDocType | null, extra?: FileTarget | null) => void
 }) {
   useEscapeKey(() => { if (!busy) onCancel() })
   const sameWs = <T extends { workspace_id: string }>(xs: T[]) => xs.filter(x => x.workspace_id === file.workspace_id)
@@ -548,6 +550,33 @@ function DestinationModal({ file, ctx, suggestion, busy, onCancel, onConfirm }: 
   const [assetQuery, setAssetQuery] = useState('')
   const [assets, setAssets] = useState<AssetOut[]>([])
   const [assetId, setAssetId] = useState('')
+  // Ativo dentro do fechamento (item) — opcional, só com custodiante.
+  const [itemsFor, setItemsFor] = useState<{ key: string; items: { id: string; label: string }[] }>({ key: '', items: [] })
+  const [itemPick, setItemPick] = useState<{ key: string; id: string }>({ key: '', id: '' })
+  const itemsKey = dest === 'snapshot' && snapshotId && fiId ? `${snapshotId}:${fiId}` : ''
+  const fiItems = itemsKey && itemsFor.key === itemsKey ? itemsFor.items : []
+  const itemId = itemPick.key === itemsKey
+    ? itemPick.id
+    : fiItems.length === 1 ? fiItems[0].id : ''
+  const setItemId = (id: string) => setItemPick({ key: itemsKey, id })
+
+  useEffect(() => {
+    if (!itemsKey) return
+    let cancelled = false
+    Promise.all([api.listSnapshotItems(snapshotId), api.listAssets({ workspace_id: file.workspace_id, include_inactive: true })])
+      .then(([items, allAssets]: [SnapshotItemOut[], AssetOut[]]) => {
+        if (cancelled) return
+        const byId = new Map(allAssets.map(a => [a.id, a]))
+        const list = items
+          .map(it => ({ it, a: byId.get(it.asset_id) }))
+          .filter(({ a }) => a && a.financial_institution_id === fiId)
+          .map(({ it, a }) => ({ id: it.id, label: a!.ticker && a!.ticker !== a!.name ? `${a!.name} (${a!.ticker})` : a!.name }))
+          .sort((x, y) => x.label.localeCompare(y.label))
+        setItemsFor({ key: itemsKey, items: list })
+      })
+      .catch(() => { if (!cancelled) setItemsFor({ key: itemsKey, items: [] }) })
+    return () => { cancelled = true }
+  }, [itemsKey, snapshotId, fiId, file.workspace_id])
 
   useEffect(() => {
     if (dest !== 'asset') return
@@ -638,6 +667,13 @@ function DestinationModal({ file, ctx, suggestion, busy, onCancel, onConfirm }: 
                 <option value="income">Proventos do mês</option>
               </select>
             )}
+            {fiId && fiItems.length > 0 && (
+              <select value={itemId} onChange={e => setItemId(e.target.value)} className={INPUT_CLS}
+                aria-label="Ativo no fechamento">
+                <option value="">Sem ativo específico</option>
+                {fiItems.map(i => <option key={i.id} value={i.id}>{i.label}</option>)}
+              </select>
+            )}
           </div>
         )}
         {dest === 'asset' && (
@@ -663,7 +699,9 @@ function DestinationModal({ file, ctx, suggestion, busy, onCancel, onConfirm }: 
             className="px-4 py-2 rounded-lg text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800">
             Cancelar
           </button>
-          <button type="button" disabled={!target || busy} onClick={() => target && onConfirm(target, doc || null)}
+          <button type="button" disabled={!target || busy}
+            onClick={() => target && onConfirm(target, doc || null,
+              dest === 'snapshot' && fiId && itemId ? { type: 'snapshot_item', id: itemId } : null)}
             className="px-4 py-2 rounded-lg text-sm bg-indigo-500 hover:bg-indigo-400 text-white disabled:opacity-50 inline-flex items-center gap-1.5">
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {busy && importsNow ? 'Lendo arquivo…' : 'Confirmar'}

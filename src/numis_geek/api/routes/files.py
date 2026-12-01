@@ -126,7 +126,7 @@ def _out(db: Session, att: Attachment, *, duplicate: bool = False) -> FileOut:
                 target_id=l.target_id,
                 institution_id=l.institution_id,
                 purpose=l.purpose.value if l.purpose else None,
-                label=files_service.target_label(db, l.target_type, l.target_id),
+                label=files_service.target_label(db, l.target_type, l.target_id, l.institution_id),
                 route=files_service.target_route(db, l.target_type, l.target_id),
                 created_at=l.created_at.isoformat(),
             )

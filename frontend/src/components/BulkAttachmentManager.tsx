@@ -27,7 +27,7 @@ import BulkExtractReviewModal from './BulkExtractReviewModal'
 import BulkIncomeReviewModal from './BulkIncomeReviewModal'
 import { useFileIntake } from '../lib/useFileIntake'
 import { useEscapeKey } from '../lib/useEscapeKey'
-import { notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
+import { FILES_CHANGED_EVENT, notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
 
 interface Props {
   snapshotId: string
@@ -103,6 +103,19 @@ export default function BulkAttachmentManager({
   }, [snapshotId])
 
   useEffect(() => { void refresh() }, [refresh])
+  // Vínculo feito em /files (mesma aba ou outra) aparece sem recarregar.
+  useEffect(() => {
+    const onChange = () => { void refresh() }
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
+    window.addEventListener(FILES_CHANGED_EVENT, onChange)
+    window.addEventListener('focus', onChange)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener(FILES_CHANGED_EVENT, onChange)
+      window.removeEventListener('focus', onChange)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [refresh])
 
   // Pick the latest job per attachment (newest by created_at). When
   // scoped to a FI, only consider jobs at that FI — otherwise an
