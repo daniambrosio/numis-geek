@@ -93,14 +93,18 @@ export function rankInboxForSlot(
     const fiHit = !!institutionId && c?.institution_id === institutionId
     return (fiHit ? 4 : 0) + (doc === wantDoc ? 2 : 0) + (doc === null || doc === 'OTHER' ? 1 : 0)
   }
-  // Sugerido = custodiante bate e o tipo não é do outro bloco (extrato de
-  // proventos não aparece em Posições e vice-versa).
-  const otherDoc: FileDocType = purpose === 'income' ? 'BROKER_POSITION' : 'BROKER_INCOME'
+  // Sugerido = custodiante bate e o tipo é deste bloco (ou ainda sem tipo).
+  // Extrato bancário/fatura/nota têm destino próprio — nunca sugeridos aqui
+  // (feedback 2026-12-01: extrato da conta Itaú aparecia em Posições Itaú).
   const docOf = (f: FileOut) => f.doc_type ?? f.classification?.doc_type ?? null
+  const fitsBlock = (f: FileOut) => {
+    const d = docOf(f)
+    return d === null || d === 'OTHER' || d === wantDoc
+  }
   return files
     .map(f => ({ f, s: score(f) }))
     .sort((a, b) => b.s - a.s || b.f.uploaded_at.localeCompare(a.f.uploaded_at))
-    .map(({ f, s }) => ({ file: f, suggested: s >= 4 && docOf(f) !== otherDoc }))
+    .map(({ f, s }) => ({ file: f, suggested: s >= 4 && fitsBlock(f) }))
 }
 
 /** Print colado vem como "image.png" — dá um nome que se acha depois. */

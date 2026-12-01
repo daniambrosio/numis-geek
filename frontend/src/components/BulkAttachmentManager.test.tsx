@@ -166,3 +166,21 @@ describe('BulkAttachmentManager — sugestão respeita o bloco e tem preview', (
     vi.unstubAllGlobals()
   })
 })
+
+
+describe('BulkAttachmentManager — extrato bancário não é sugerido no fechamento', () => {
+  it('extrato de conta da mesma instituição fica fora do "parece ser daqui" e mostra o tipo no seletor', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.mocked(api.listFiles).mockResolvedValue([
+      inboxFile({ id: 'f-pos', filename: 'posicoes.png' }),
+      inboxFile({ id: 'f-bank', filename: 'extrato-conta.xls', kind: 'csv', doc_type: 'BANK_STATEMENT',
+        classification: { ...inboxFile({}).classification!, doc_type: 'BANK_STATEMENT' } }),
+    ])
+    mount('positions', 'fi-wise')
+    const box = await screen.findByTestId('bulk-inbox-suggested')
+    expect(within(box).queryByText('extrato-conta.xls')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Caixa de entrada \(2\)/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher da caixa de entrada' })
+    expect(within(dialog).getByTestId('inbox-file-type-f-bank')).toHaveTextContent('Extrato bancário')
+  })
+})

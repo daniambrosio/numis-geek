@@ -28,7 +28,7 @@ import { useFileIntake } from '../lib/useFileIntake'
 import { useEscapeKey } from '../lib/useEscapeKey'
 import { useThumb } from '../lib/fileThumb'
 import FilePreviewModal from './FilePreviewModal'
-import { FILES_CHANGED_EVENT, notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
+import { DOC_TYPE_LABEL, FILES_CHANGED_EVENT, notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
 
 interface Props {
   snapshotId: string
@@ -587,6 +587,7 @@ function InboxFileRow({ file, busy, disabled, onUse }: {
   onUse: () => void
 }) {
   const summary = file.classification?.summary
+  const docType = file.doc_type ?? file.classification?.doc_type ?? null
   const [thumb, thumbRef] = useThumb(file)
   const [previewing, setPreviewing] = useState(false)
   const useBtn = (
@@ -604,10 +605,18 @@ function InboxFileRow({ file, busy, disabled, onUse }: {
         {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <KindIcon kind={file.kind} />}
       </button>
       <div className="flex-1 min-w-0">
-        <button type="button" onClick={() => setPreviewing(true)}
-          className="block max-w-full text-left text-[12px] text-gray-900 dark:text-gray-100 truncate hover:text-indigo-500">
-          {file.filename}
-        </button>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button type="button" onClick={() => setPreviewing(true)}
+            className="block min-w-0 text-left text-[12px] text-gray-900 dark:text-gray-100 truncate hover:text-indigo-500">
+            {file.filename}
+          </button>
+          {docType && (
+            <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400"
+              data-testid={`inbox-file-type-${file.id}`}>
+              {DOC_TYPE_LABEL[docType]}
+            </span>
+          )}
+        </div>
         <div className="text-[10px] text-gray-500 line-clamp-2" title={summary ?? undefined}>
           {fmtSize(file.size_bytes)} · {file.uploaded_at.slice(8, 10)}/{file.uploaded_at.slice(5, 7)}
           {summary ? ` · ${summary}` : ''}
