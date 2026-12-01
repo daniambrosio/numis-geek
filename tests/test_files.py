@@ -446,3 +446,52 @@ def test_classify_garbage_llm_output_falls_back_to_other(client, seed):
     r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
     assert r.status_code == 200
     assert r.json()["classification"]["doc_type"] == "OTHER"
+
+
+def _link_snapshot(client, tok, snap, fi, purpose="positions"):
+    f = _upload(client, tok).json()
+    r = client.post(f"/api/files/{f['id']}/links",
+                    json={"target_type": "snapshot", "target_id": snap,
+                          "institution_id": fi, "purpose": purpose},
+                    headers=H(tok))
+    assert r.status_code in (200, 201), r.text
+    return f
+
+
+def test_classify_other_uses_institution_history(client, seed):
+    # Prints anteriores da instituição foram pro fechamento · posições.
+    for _ in range(2):
+        _link_snapshot(client, seed["tok"], seed["snap"], seed["fi"])
+    set_llm_client(FakeLLM({"doc_type": "OTHER", "institution_id": seed["fi"],
+                            "summary": "Print do app: saldo total"}))
+    f = _upload(client, seed["tok"]).json()
+    r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    assert r.status_code == 200, r.text
+    c = r.json()["classification"]
+    assert c["doc_type"] == "BROKER_POSITION"
+    assert r.json()["doc_type"] == "BROKER_POSITION"
+    assert "posições" in c["reason"] and "XP" in c["reason"]
+
+
+def test_classify_other_without_history_stays_other(client, seed):
+    db = Session_()
+    now = datetime.now(timezone.utc)
+    fresh_id = str(uuid.uuid4())
+    db.add(FinancialInstitution(id=fresh_id, long_name="Sem Histórico", short_name="SH",
+                                is_active=True, created_at=now, updated_at=now))
+    db.commit()
+    db.close()
+    set_llm_client(FakeLLM({"doc_type": "OTHER", "institution_id": fresh_id}))
+    f = _upload(client, seed["tok"]).json()
+    r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    assert r.json()["classification"]["doc_type"] == "OTHER"
+    assert "reason" not in r.json()["classification"]
+
+
+def test_reclassify_replaces_auto_doc_type_but_not_users(client, seed):
+    set_llm_client(FakeLLM({"doc_type": "OTHER"}))
+    f = _upload(client, seed["tok"]).json()
+    client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    set_llm_client(FakeLLM({"doc_type": "BANK_STATEMENT"}))
+    r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    assert r.json()["doc_type"] == "BANK_STATEMENT"

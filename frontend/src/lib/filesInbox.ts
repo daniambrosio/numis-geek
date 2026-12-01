@@ -37,6 +37,66 @@ export function useInboxCount(): number | null {
   return count
 }
 
+/* Lista da caixa de entrada compartilhada: o fechamento monta um seletor por
+ * bloco (Posições/Proventos × custodiante) e todos leem a mesma busca. */
+let inboxCache: FileOut[] | null = null
+let inboxInflight: Promise<FileOut[]> | null = null
+const inboxSubs = new Set<(files: FileOut[]) => void>()
+
+function loadInbox(force = false): Promise<FileOut[]> {
+  if (!force && inboxCache) return Promise.resolve(inboxCache)
+  if (inboxInflight) return inboxInflight
+  inboxInflight = api.listFiles({ inbox: true })
+    .then(files => {
+      inboxCache = files
+      inboxSubs.forEach(fn => fn(files))
+      return files
+    })
+    .catch(() => inboxCache ?? [])
+    .finally(() => { inboxInflight = null })
+  return inboxInflight
+}
+
+/** Só para testes: zera o cache compartilhado. */
+export function resetInboxFilesCache(): void {
+  inboxCache = null
+  inboxInflight = null
+}
+
+export function useInboxFiles(): FileOut[] | null {
+  const [files, setFiles] = useState<FileOut[] | null>(inboxCache)
+  useEffect(() => {
+    inboxSubs.add(setFiles)
+    void loadInbox().then(setFiles)
+    const refresh = () => { void loadInbox(true) }
+    window.addEventListener(FILES_CHANGED_EVENT, refresh)
+    return () => {
+      inboxSubs.delete(setFiles)
+      window.removeEventListener(FILES_CHANGED_EVENT, refresh)
+    }
+  }, [])
+  return files
+}
+
+/** Ordena a caixa de entrada para um bloco do fechamento: primeiro os
+ * classificados para este custodiante, depois o tipo certo, depois os mais
+ * recentes. `suggested` = custodiante bate. */
+export function rankInboxForSlot(
+  files: FileOut[], institutionId: string | null | undefined, purpose: 'positions' | 'income',
+): { file: FileOut; suggested: boolean }[] {
+  const wantDoc: FileDocType = purpose === 'income' ? 'BROKER_INCOME' : 'BROKER_POSITION'
+  const score = (f: FileOut) => {
+    const c = f.classification
+    const doc = f.doc_type ?? c?.doc_type ?? null
+    const fiHit = !!institutionId && c?.institution_id === institutionId
+    return (fiHit ? 4 : 0) + (doc === wantDoc ? 2 : 0) + (doc === null || doc === 'OTHER' ? 1 : 0)
+  }
+  return files
+    .map(f => ({ f, s: score(f) }))
+    .sort((a, b) => b.s - a.s || b.f.uploaded_at.localeCompare(a.f.uploaded_at))
+    .map(({ f, s }) => ({ file: f, suggested: s >= 4 }))
+}
+
 /** Print colado vem como "image.png" — dá um nome que se acha depois. */
 export function nameForPasted(f: File): File {
   if (f.name && f.name !== 'image.png') return f

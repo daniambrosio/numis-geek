@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import BulkAttachmentManager from './BulkAttachmentManager'
-import { api, type AttachmentOut } from '../lib/api'
+import { api, type AttachmentOut, type FileOut } from '../lib/api'
+import { resetInboxFilesCache } from '../lib/filesInbox'
 
 // 2026-09-05 — regressão: anexo subido num bloco por FI sem clicar em
 // "Extrair" sumia de todos os blocos após refresh, porque o filtro só
@@ -20,8 +21,23 @@ function att(over: Partial<AttachmentOut>): AttachmentOut {
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  resetInboxFilesCache()
   vi.spyOn(api, 'listSnapshotExtractions').mockResolvedValue([])
+  vi.spyOn(api, 'listFiles').mockResolvedValue([])
 })
+
+function inboxFile(over: Partial<FileOut>): FileOut {
+  return {
+    id: 'f-wise', workspace_id: 'ws', filename: 'Screenshot wise.png', kind: 'image', mime_type: 'image/png',
+    size_bytes: 1000, uploaded_at: '2026-12-01T01:09:00', uploaded_by: null, doc_type: 'BROKER_POSITION',
+    classification: {
+      doc_type: 'BROKER_POSITION', institution_id: 'fi-wise', account_id: null, credit_card_account_id: null,
+      period_start: null, period_end: null, confidence: 0.8, summary: 'Print do app Wise: saldo',
+    },
+    classified_at: null, in_inbox: true, links: [], jobs: [],
+    ...over,
+  }
+}
 
 function mount(purpose: 'positions' | 'income', institutionId = 'fi-xp') {
   return render(
@@ -82,5 +98,46 @@ describe('BulkAttachmentManager — slot persistido no anexo', () => {
       'snapshot', 'snap-1', expect.any(File),
       { institution_id: 'fi-xp', purpose: 'income' },
     )
+  })
+})
+
+
+describe('BulkAttachmentManager — escolher da caixa de entrada (feedback 2026-12-01)', () => {
+  it('sugere o arquivo do custodiante e "Usar aqui" vincula ao bloco', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.mocked(api.listFiles).mockResolvedValue([
+      inboxFile({}),
+      inboxFile({ id: 'f-xp', filename: 'xp.pdf', classification: { ...inboxFile({}).classification!, institution_id: 'fi-xp' } }),
+    ])
+    const route = vi.spyOn(api, 'routeFile').mockResolvedValue({} as never)
+    mount('positions', 'fi-wise')
+    const box = await screen.findByTestId('bulk-inbox-suggested')
+    expect(within(box).getByText('Screenshot wise.png')).toBeInTheDocument()
+    expect(within(box).queryByText('xp.pdf')).toBeNull()   // outro custodiante não é sugerido
+    fireEvent.click(within(box).getByRole('button', { name: /Usar aqui/ }))
+    await waitFor(() => expect(route).toHaveBeenCalledWith(
+      'f-wise', { type: 'snapshot', id: 'snap-1', institution_id: 'fi-wise', purpose: 'positions' }, 'BROKER_POSITION',
+    ))
+  })
+
+  it('seletor lista toda a caixa de entrada, filtra pelo nome e fecha no ESC', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.mocked(api.listFiles).mockResolvedValue([
+      inboxFile({}),
+      inboxFile({ id: 'f-other', filename: 'nota.pdf', doc_type: null, classification: null }),
+    ])
+    const route = vi.spyOn(api, 'routeFile').mockResolvedValue({} as never)
+    mount('income', 'fi-xp')
+    fireEvent.click(await screen.findByRole('button', { name: /Caixa de entrada \(2\)/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher da caixa de entrada' })
+    fireEvent.change(within(dialog).getByLabelText('Buscar na caixa de entrada'), { target: { value: 'nota' } })
+    expect(within(dialog).queryByText('Screenshot wise.png')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: /Usar aqui/ }))
+    await waitFor(() => expect(route).toHaveBeenCalledWith(
+      'f-other', { type: 'snapshot', id: 'snap-1', institution_id: 'fi-xp', purpose: 'income' }, 'BROKER_INCOME',
+    ))
+    fireEvent.click(screen.getByRole('button', { name: /Caixa de entrada/ }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Escolher da caixa de entrada' })).toBeNull()
   })
 })
