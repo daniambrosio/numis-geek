@@ -213,3 +213,28 @@ export function suggestTarget(file: FileOut, ctx: RoutingContext): Suggestion | 
   return null
 }
 
+
+// Filtro "Enviados em" da lista de arquivos.
+export type Period = '' | 'today' | '7d' | '30d' | 'month' | 'prev_month'
+export const PERIOD_LABEL: Record<Period, string> = {
+  '': 'Qualquer data', today: 'Hoje', '7d': 'Últimos 7 dias', '30d': 'Últimos 30 dias',
+  month: 'Este mês', prev_month: 'Mês passado',
+}
+
+function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Intervalo de envio (datas locais, `to` inclusivo). */
+export function periodRange(p: Period, now = new Date()): { uploaded_from?: string; uploaded_to?: string } {
+  const day = (y: number, m: number, d: number) => isoDay(new Date(y, m, d))
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate()
+  switch (p) {
+    case 'today': return { uploaded_from: day(y, m, d) }
+    case '7d': return { uploaded_from: day(y, m, d - 6) }
+    case '30d': return { uploaded_from: day(y, m, d - 29) }
+    case 'month': return { uploaded_from: day(y, m, 1) }
+    case 'prev_month': return { uploaded_from: day(y, m - 1, 1), uploaded_to: day(y, m, 0) }
+    default: return {}
+  }
+}

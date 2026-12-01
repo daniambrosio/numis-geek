@@ -6,7 +6,8 @@ Mesmo conteúdo (SHA-256) no workspace reaproveita o arquivo existente.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
@@ -308,7 +309,10 @@ def list_files(
     q: str | None = None,
     target_type: str | None = None,
     target_id: str | None = None,
+    uploaded_from: date | None = None,
+    uploaded_to: date | None = None,
     limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db, scope="function"),
     current_user: UserContext = Depends(get_current_user),
 ):
@@ -349,7 +353,14 @@ def list_files(
             if db.bind.dialect.name == "sqlite"
             else Attachment.classification["institution_id"].as_string() == institution_id,
         ))
-    rows = query.order_by(Attachment.uploaded_at.desc()).limit(limit).all()
+    if uploaded_from:
+        query = query.filter(Attachment.uploaded_at >= datetime.combine(uploaded_from, time.min))
+    if uploaded_to:
+        query = query.filter(Attachment.uploaded_at < datetime.combine(uploaded_to + timedelta(days=1), time.min))
+    rows = (
+        query.order_by(Attachment.uploaded_at.desc(), Attachment.id)
+        .offset(offset).limit(limit).all()
+    )
     return [_out(db, a) for a in rows]
 
 
@@ -416,6 +427,44 @@ def download_file(
     current_user: UserContext = Depends(get_current_user),
 ):
     return _file_response(db, file_id, current_user, inline=False)
+
+
+_THUMB_DIR = Path("./data/.thumbs")
+_THUMB_PX = 160
+
+
+@router.get("/{file_id}/thumb")
+def thumb_file(
+    file_id: str,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: UserContext = Depends(get_current_user),
+):
+    """Miniatura JPEG (≤160px) para a lista — a lista baixava o print inteiro
+    (≈500 KB cada) só para mostrar 44px. Cache em disco por id."""
+    try:
+        att = files_service.get_file(db, file_id, current_user)
+        path = attachment_storage.absolute_path_for(att)
+    except files_service.FileError as exc:
+        _raise(exc)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid storage path for file.")
+    if att.kind.value != "image":
+        raise HTTPException(status_code=404, detail="Sem miniatura para este tipo.")
+    if not path.exists():
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="File is missing on disk.")
+    cached = _THUMB_DIR / f"{att.id}.jpg"
+    if not cached.exists():
+        from PIL import Image
+        try:
+            with Image.open(path) as img:
+                img.thumbnail((_THUMB_PX, _THUMB_PX))
+                _THUMB_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = cached.with_suffix(".part")
+                img.convert("RGB").save(tmp, "JPEG", quality=80)
+                tmp.replace(cached)
+        except Exception:
+            raise HTTPException(status_code=415, detail="Não deu para gerar a miniatura.")
+    return FileResponse(cached, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
 @router.get("/{file_id}/inline")
