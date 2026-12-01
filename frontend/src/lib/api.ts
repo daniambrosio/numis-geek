@@ -2664,6 +2664,7 @@ export interface FileOut {
   links: FileLinkOut[]
   jobs: FileJobOut[]
   duplicate?: boolean
+  related_note?: string | null
 }
 
 export interface RouteFileOut {

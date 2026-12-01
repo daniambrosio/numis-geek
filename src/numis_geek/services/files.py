@@ -356,7 +356,10 @@ def _asset_name(db: Session, asset_id: str | None) -> str:
     return (a.ticker or a.name) if a else "?"
 
 
-def target_label(db: Session, target_type: AttachmentSourceType, target_id: str) -> str:
+def target_label(
+    db: Session, target_type: AttachmentSourceType, target_id: str,
+    institution_id: str | None = None,
+) -> str:
     row = db.get(TARGET_MODEL[target_type], target_id)
     if row is None:
         return "(removido)"
@@ -368,10 +371,14 @@ def target_label(db: Session, target_type: AttachmentSourceType, target_id: str)
     if target_type == T.DISTRIBUTION:
         return f"Provento {_asset_name(db, row.asset_id)} {_fmt_date(row.event_date)}"
     if target_type == T.SNAPSHOT:
-        return f"Fechamento {_month_label(row.period_end_date)}"
+        fi = db.get(FinancialInstitution, institution_id) if institution_id else None
+        base = f"Fechamento {_month_label(row.period_end_date)}"
+        return f"{base} · {fi.short_name}" if fi else base
     if target_type == T.SNAPSHOT_ITEM:
         snap = db.get(PortfolioSnapshot, row.snapshot_id)
-        return f"{_asset_name(db, row.asset_id)} · fechamento {_month_label(snap.period_end_date if snap else None)}"
+        a = db.get(Asset, row.asset_id) if row.asset_id else None
+        name = (a.name or a.ticker) if a else "?"
+        return f"Fechamento {_month_label(snap.period_end_date if snap else None)} · {name}"
     if target_type == T.TRANSACTION:
         return f"{row.description} {_fmt_date(row.event_date)}"
     if target_type in (T.ACCOUNT, T.CREDIT_CARD_ACCOUNT):

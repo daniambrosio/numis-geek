@@ -130,6 +130,59 @@ describe('Files page (spec 86)', () => {
     expect(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/)).toBeChecked()
   })
 
+  it('escolher destino: fechamento + custodiante + ativo do fechamento', async () => {
+    vi.spyOn(api, 'routeFile').mockResolvedValue({
+      file: fileOut({ in_inbox: false }), job_id: null, job_status: null, next_route: '/snapshots/2026-10',
+    })
+    const link = vi.spyOn(api, 'linkFile').mockResolvedValue(fileOut({ in_inbox: false }))
+    vi.spyOn(api, 'listSnapshotItems').mockResolvedValue([
+      { id: 'item-wise', asset_id: 'a-wise' }, { id: 'item-btg', asset_id: 'a-btg' },
+    ] as never)
+    vi.spyOn(api, 'listAssets').mockResolvedValue([
+      { id: 'a-wise', name: 'Saldo em Conta XP', ticker: null, financial_institution_id: 'fi-xp' },
+      { id: 'a-btg', name: 'CDB BTG', ticker: null, financial_institution_id: 'fi-btg' },
+    ] as never)
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ doc_type: null, classification: null })])
+    renderPage()
+    const row = await screen.findByTestId('file-row')
+    await userEvent.click(within(row).getByRole('button', { name: 'Escolher destino' }))
+    const dialog = screen.getByRole('dialog', { name: 'Escolher destino' })
+    await userEvent.click(within(dialog).getByLabelText(/Fechamento \(bloco do custodiante\)/))
+    await userEvent.selectOptions(within(dialog).getByLabelText('Custodiante'), 'fi-xp')
+    const item = await within(dialog).findByLabelText('Ativo no fechamento')
+    expect(item).toHaveValue('item-wise')                 // único ativo da XP já vem marcado
+    expect(within(item).queryByText('CDB BTG')).toBeNull() // de outro custodiante não aparece
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(link).toHaveBeenCalledWith('f1', { type: 'snapshot_item', id: 'item-wise' }))
+    expect(api.routeFile).toHaveBeenCalledWith(
+      'f1', { type: 'snapshot', id: 'snap-oct', institution_id: 'fi-xp', purpose: 'positions' }, null,
+    )
+  })
+
+  it('trocar de aba: resposta antiga não sobrescreve a nova (um clique basta)', async () => {
+    let resolveAll: (v: FileOut[]) => void = () => {}
+    vi.mocked(api.listFiles).mockImplementation(params =>
+      params?.inbox
+        ? Promise.resolve([fileOut({ id: 'in1', filename: 'sem-destino.png' })])
+        : new Promise<FileOut[]>(r => { resolveAll = r }))
+    renderPage()
+    await screen.findByText('sem-destino.png')
+    await userEvent.click(screen.getByRole('tab', { name: 'Todos' }))
+    expect(screen.queryByText('sem-destino.png')).toBeNull()        // lista antiga sai na hora
+    await userEvent.click(screen.getByRole('tab', { name: /Caixa de entrada/ }))
+    await screen.findByText('sem-destino.png')
+    resolveAll([fileOut({ id: 'old', filename: 'vinculado.png', in_inbox: false })])  // chega atrasada
+    await new Promise(r => setTimeout(r, 0))
+    expect(screen.queryByText('vinculado.png')).toBeNull()
+    expect(screen.getByText('sem-destino.png')).toBeInTheDocument()
+  })
+
+  it('mostra quando outro arquivo da mesma instituição já tem destino', async () => {
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ related_note: 'Outro arquivo desta instituição já está em Fechamento nov/26 · Wise' })])
+    renderPage()
+    expect(await screen.findByTestId('file-related-note')).toHaveTextContent(/Fechamento nov\/26 · Wise\. Este é outro arquivo/)
+  })
+
   it('apagar bloqueado mostra o que depende do arquivo', async () => {
     vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
       message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',

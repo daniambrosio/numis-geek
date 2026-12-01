@@ -21,6 +21,7 @@ from numis_geek.models.attachment import (
 )
 from numis_geek.models.credit_card import CreditCardAccount
 from numis_geek.models.extraction_job import ExtractionJob, ExtractionSourceHint, ExtractionStatus
+from numis_geek.models.portfolio_snapshot import PortfolioSnapshot, SnapshotStatus
 from numis_geek.models.user import User, UserRole
 from numis_geek.services import attachment_storage
 from numis_geek.services import extraction as extraction_service
@@ -70,6 +71,9 @@ class FileOut(BaseModel):
     links: list[FileLinkOut]
     jobs: list[FileJobOut]
     duplicate: bool = False
+    # Arquivo na caixa de entrada cuja instituição já tem arquivo vinculado
+    # (ex.: um segundo print da Wise) — evita achar que é o mesmo arquivo.
+    related_note: str | None = None
 
 
 class LinkIn(BaseModel):
@@ -99,6 +103,37 @@ def _iso(d: datetime | None) -> str | None:
     return d.isoformat() if d else None
 
 
+def _related_note(db: Session, att: Attachment) -> str | None:
+    if att.links:
+        return None
+    fi_id = (att.classification or {}).get("institution_id")
+    if not fi_id:
+        return None
+    last = (
+        db.query(AttachmentLink)
+        .join(PortfolioSnapshot, PortfolioSnapshot.id == AttachmentLink.target_id)
+        .filter(
+            PortfolioSnapshot.status != SnapshotStatus.CLOSED,  # só o fechamento em aberto
+            AttachmentLink.workspace_id == att.workspace_id,
+            AttachmentLink.institution_id == fi_id,
+            AttachmentLink.target_type == AttachmentSourceType.SNAPSHOT,
+            AttachmentLink.attachment_id != att.id,
+        )
+        .order_by(AttachmentLink.created_at.desc())
+        .first()
+    )
+    if last is None:
+        return None
+    n = db.query(AttachmentLink).filter(
+        AttachmentLink.target_type == last.target_type,
+        AttachmentLink.target_id == last.target_id,
+        AttachmentLink.institution_id == fi_id,
+    ).count()
+    label = files_service.target_label(db, last.target_type, last.target_id, fi_id)
+    return f"Outro arquivo desta instituição já está em {label}" if n == 1 else \
+        f"{n} arquivos desta instituição já estão em {label}"
+
+
 def _out(db: Session, att: Attachment, *, duplicate: bool = False) -> FileOut:
     jobs = (
         db.query(ExtractionJob)
@@ -119,6 +154,7 @@ def _out(db: Session, att: Attachment, *, duplicate: bool = False) -> FileOut:
         classification=att.classification,
         classified_at=_iso(att.classified_at),
         in_inbox=not att.links,
+        related_note=_related_note(db, att),
         links=[
             FileLinkOut(
                 id=l.id,
@@ -126,7 +162,7 @@ def _out(db: Session, att: Attachment, *, duplicate: bool = False) -> FileOut:
                 target_id=l.target_id,
                 institution_id=l.institution_id,
                 purpose=l.purpose.value if l.purpose else None,
-                label=files_service.target_label(db, l.target_type, l.target_id),
+                label=files_service.target_label(db, l.target_type, l.target_id, l.institution_id),
                 route=files_service.target_route(db, l.target_type, l.target_id),
                 created_at=l.created_at.isoformat(),
             )

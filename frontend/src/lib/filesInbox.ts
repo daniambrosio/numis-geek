@@ -70,9 +70,11 @@ export function useInboxFiles(): FileOut[] | null {
     void loadInbox().then(setFiles)
     const refresh = () => { void loadInbox(true) }
     window.addEventListener(FILES_CHANGED_EVENT, refresh)
+    window.addEventListener('focus', refresh)
     return () => {
       inboxSubs.delete(setFiles)
       window.removeEventListener(FILES_CHANGED_EVENT, refresh)
+      window.removeEventListener('focus', refresh)
     }
   }, [])
   return files
