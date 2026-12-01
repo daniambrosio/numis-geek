@@ -521,3 +521,12 @@ def test_long_text_keeps_the_end_where_balances_live():
     capped = ex._cap_text(huge)
     assert len(capped) < ex._TEXT_CAP + 200
     assert capped.endswith("TOTAL FINAL 123") and "omitidos" in capped
+
+
+def test_default_model_is_current_and_priced():
+    """Sonnet 4.5 foi aposentado em 2026-11-30 (404 na API): o default tem
+    de ser um modelo vigente, com preço e sem temperature."""
+    from numis_geek.integrations.llm import DEFAULT_MODEL, PRICING, accepts_temperature
+    assert DEFAULT_MODEL == "claude-sonnet-5-5"
+    assert DEFAULT_MODEL in PRICING
+    assert not accepts_temperature(DEFAULT_MODEL)

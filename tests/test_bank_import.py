@@ -1802,6 +1802,19 @@ def test_client_sends_temperature_zero_to_sonnet_4_5_and_retries_without_on_400(
     assert len(seen) == 1 and "temperature" not in seen[0]
 
 
+def test_default_extraction_model_is_current_sonnet_without_thinking():
+    """Sonnet 4.5 foi aposentado em 2026-11-30 (404 em toda extração)."""
+    from numis_geek.integrations.llm import DEFAULT_MODEL, AnthropicClient, LLMCall
+    assert DEFAULT_MODEL == "claude-sonnet-5-5"
+    c = AnthropicClient.__new__(AnthropicClient)
+    c._sdk, seen = _fake_anthropic(fail_on_temperature=False)
+    c.call(system="s", user_text="u")
+    assert seen[0]["model"] == "claude-sonnet-5-5"
+    assert seen[0]["thinking"] == {"type": "between_tools"}
+    assert "temperature" not in seen[0]
+    assert LLMCall(text="", input_tokens=1_000_000, output_tokens=0, model="claude-sonnet-5-5").cost_usd() > 0
+
+
 def test_first_real_import_exact_school_bills_settle_and_junk_is_not_a_candidate(client, seed):
     """Itaú ago–out/26: duas escolas por DDA no mesmo dia com valor exato
     marcam pago sozinhas; PIX de R$ 500 não vira candidata de uma conta de
