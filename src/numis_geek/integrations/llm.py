@@ -23,14 +23,20 @@ from numis_geek.models.integration_credential import (
 )
 
 
-# Sonnet 4.5 — solid quality at ~$3 in / $15 out per MTok (USD).
-DEFAULT_MODEL = "claude-sonnet-4-5"
+# Sonnet 5.5 — sucessor do Sonnet 4.5, aposentado em 2026-11-30 (a API
+# passou a devolver 404 not_found_error). $2 in / $10 out per MTok (USD).
+# Família 5: sem `temperature` (ver accepts_temperature) e thinking adaptativo
+# por padrão — só os blocos de texto da resposta são lidos.
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Pricing in USD per 1M tokens. Update when Anthropic changes the price list.
 PRICING: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-sonnet-5-5": (Decimal("2.00"), Decimal("10.00")),
+    "claude-opus-5-5":   (Decimal("4.00"), Decimal("20.00")),
+    # Histórico (jobs antigos guardam o id usado na época).
     "claude-sonnet-4-5": (Decimal("3.00"), Decimal("15.00")),
     "claude-sonnet-4-6": (Decimal("3.00"), Decimal("15.00")),
-    "claude-opus-4-7":   (Decimal("15.00"), Decimal("75.00")),
+    "claude-opus-4-7":   (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5":  (Decimal("1.00"),  Decimal("5.00")),
     # Spec 71 System 1 (classificação de categorias), prompts < 100K tokens.
     "claude-haiku-5-5":  (Decimal("0.10"),  Decimal("0.50")),
