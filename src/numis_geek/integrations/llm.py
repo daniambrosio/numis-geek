@@ -23,13 +23,15 @@ from numis_geek.models.integration_credential import (
 )
 
 
-# Sonnet 4.5 — solid quality at ~$3 in / $15 out per MTok (USD).
-DEFAULT_MODEL = "claude-sonnet-4-5"
+# Sonnet 5.5 — $2 in / $10 out per MTok (USD). Sonnet 4.5 foi aposentado
+# em 2026-11-30 (404 not_found_error em toda extração).
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Pricing in USD per 1M tokens. Update when Anthropic changes the price list.
 PRICING: dict[str, tuple[Decimal, Decimal]] = {
     "claude-sonnet-4-5": (Decimal("3.00"), Decimal("15.00")),
     "claude-sonnet-4-6": (Decimal("3.00"), Decimal("15.00")),
+    "claude-sonnet-5-5": (Decimal("2.00"), Decimal("10.00")),
     "claude-opus-4-7":   (Decimal("15.00"), Decimal("75.00")),
     "claude-haiku-4-5":  (Decimal("1.00"),  Decimal("5.00")),
     # Spec 71 System 1 (classificação de categorias), prompts < 100K tokens.
@@ -158,6 +160,10 @@ class AnthropicClient:
         kwargs: dict[str, Any] = {}
         if accepts_temperature(model):
             kwargs["temperature"] = 0
+        # Sonnet 5.5 pensa por padrão e o pensamento come o max_tokens da
+        # extração; `between_tools` desliga (o `disabled` dá 400 nele).
+        if model.startswith("claude-sonnet-5-5"):
+            kwargs["thinking"] = {"type": "between_tools"}
         request = dict(model=model, max_tokens=max_tokens, system=system,
                        messages=[{"role": "user", "content": content}])
         try:
