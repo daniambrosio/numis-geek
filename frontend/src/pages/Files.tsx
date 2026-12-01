@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 import {
-  api, ApiError, getToken,
+  api, ApiError,
   type AssetOut, type FileDependent, type FileDocType,
   type FileOut, type FileTarget, type UserOut, type WorkspaceOut,
 } from '../lib/api'
@@ -27,6 +27,7 @@ import {
 } from '../lib/filesInbox'
 import { useEscapeKey } from '../lib/useEscapeKey'
 import { useFileIntake } from '../lib/useFileIntake'
+import { authedBlob, useThumb } from '../lib/fileThumb'
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,text/csv,.csv,.xlsx,.xls,.ofx,.qfx'
 
@@ -49,33 +50,6 @@ const JOB_LABEL: Record<string, string> = {
   REJECTED: 'descartado',
   RUNNING: 'extraindo',
   PENDING: 'extraindo',
-}
-
-function authedBlob(path: string): Promise<Blob> {
-  const token = getToken()
-  return fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : undefined })
-    .then(r => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
-}
-
-function useThumb(file: FileOut): string | null {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    if (file.kind !== 'image') return
-    let cancelled = false
-    let objectUrl: string | null = null
-    authedBlob(`/api/files/${file.id}/download`)
-      .then(b => {
-        if (cancelled) return
-        objectUrl = URL.createObjectURL(b)
-        setUrl(objectUrl)
-      })
-      .catch(() => { /* ícone */ })
-    return () => {
-      cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [file.id, file.kind])
-  return url
 }
 
 function KindIcon({ kind }: { kind: string }) {

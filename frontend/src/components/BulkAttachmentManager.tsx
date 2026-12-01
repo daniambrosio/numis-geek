@@ -9,7 +9,7 @@
  *     disable and show "Aguardando". */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Eye, FileText, Image as ImageIcon, Loader2, Sparkles, Trash2,
+  Eye, FileText, Image as ImageIcon, Inbox, Loader2, Sparkles, Trash2,
   Upload as UploadIcon, X,
 } from 'lucide-react'
 
@@ -20,10 +20,13 @@ import {
   type AttachmentOut,
   type BulkExtractJobOut,
   type BulkExtractionJobSummary,
+  type FileOut,
   type SnapshotPendencyOut,
 } from '../lib/api'
 import BulkExtractReviewModal from './BulkExtractReviewModal'
 import BulkIncomeReviewModal from './BulkIncomeReviewModal'
+import FilePickerModal from './FilePickerModal'
+import { notifyFilesChanged, useInboxCount } from '../lib/filesInbox'
 import { useFileIntake } from '../lib/useFileIntake'
 
 interface Props {
@@ -74,6 +77,10 @@ export default function BulkAttachmentManager({
   // isso, o filtro de visibleAttachments (que exige um job) esconde
   // anexos que ainda não foram extraídos.
   const [uploadedHere, setUploadedHere] = useState<Set<string>>(new Set())
+  // Spec 86 — escolher arquivos já subidos (página Arquivos) em vez de subir de novo.
+  const [picking, setPicking] = useState(false)
+  const [linking, setLinking] = useState(false)
+  const inboxCount = useInboxCount()
 
   const refresh = useCallback(async () => {
     try {
@@ -172,6 +179,32 @@ export default function BulkAttachmentManager({
     multiple: false,
     enabled: !uploading && !extractingId,
   })
+
+  async function handlePicked(files: FileOut[]) {
+    setError(null)
+    setLinking(true)
+    const docType = isIncome ? 'BROKER_INCOME' : 'BROKER_POSITION'
+    try {
+      for (const f of files) {
+        await api.routeFile(f.id, {
+          type: 'snapshot', id: snapshotId,
+          ...(institutionId ? { institution_id: institutionId, purpose } : {}),
+        }, docType)
+      }
+      setUploadedHere(prev => {
+        const next = new Set(prev)
+        for (const f of files) next.add(f.id)
+        return next
+      })
+      setPicking(false)
+      notifyFilesChanged()
+      await refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erro ao vincular arquivo')
+    } finally {
+      setLinking(false)
+    }
+  }
 
   async function handleExtract(attachmentId: string) {
     setError(null)
@@ -283,17 +316,29 @@ export default function BulkAttachmentManager({
       >
         <div className="flex items-center gap-3">
           <div className="flex-1 text-[11px] text-gray-500">
-            Arraste, clique, ou cole (cmd+V) prints ou PDFs.
-            Cada anexo fica salvo; clique <strong>Extrair</strong> quando quiser processar.
+            Escolha entre os arquivos que você já subiu, ou arraste / cole (cmd+V) aqui.
+            Clique <strong>Extrair</strong> quando quiser processar.
           </div>
           <button
+            type="button"
+            onClick={() => setPicking(true)}
+            disabled={uploading || linking}
+            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white"
+            data-testid="bulk-pick-from-files"
+          >
+            {linking ? <Loader2 className="w-3 h-3 animate-spin" /> : <Inbox className="w-3 h-3" />}
+            Dos meus arquivos{(inboxCount ?? 0) > 0 ? ` (${inboxCount})` : ''}
+          </button>
+          <button
+            type="button"
             onClick={intakeOpen}
             disabled={uploading}
-            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white"
+            title="Subir um arquivo novo do computador"
+            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
             data-testid="bulk-upload-pick"
           >
             {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadIcon className="w-3 h-3" />}
-            {uploading ? 'Carregando…' : 'Escolher'}
+            {uploading ? 'Carregando…' : 'Subir novo'}
           </button>
           <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="bulk-upload-input" />
         </div>
@@ -331,6 +376,18 @@ export default function BulkAttachmentManager({
             )
           })}
         </ul>
+      )}
+
+      {picking && (
+        <FilePickerModal
+          title={isIncome ? 'Escolher arquivos de proventos' : 'Escolher arquivos de posições'}
+          preferDocType={isIncome ? 'BROKER_INCOME' : 'BROKER_POSITION'}
+          preferInstitutionId={institutionId ?? null}
+          excludeIds={new Set(visibleAttachments.map(a => a.id))}
+          busy={linking}
+          onCancel={() => setPicking(false)}
+          onConfirm={files => void handlePicked(files)}
+        />
       )}
 
       {reviewJob && (isIncome ? (

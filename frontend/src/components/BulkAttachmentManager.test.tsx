@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import BulkAttachmentManager from './BulkAttachmentManager'
-import { api, type AttachmentOut } from '../lib/api'
+import { api, type AttachmentOut, type FileOut } from '../lib/api'
 
 // 2026-09-05 — regressão: anexo subido num bloco por FI sem clicar em
 // "Extrair" sumia de todos os blocos após refresh, porque o filtro só
@@ -21,6 +21,7 @@ function att(over: Partial<AttachmentOut>): AttachmentOut {
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.spyOn(api, 'listSnapshotExtractions').mockResolvedValue([])
+  vi.spyOn(api, 'filesInboxCount').mockResolvedValue({ count: 2 })
 })
 
 function mount(purpose: 'positions' | 'income', institutionId = 'fi-xp') {
@@ -84,3 +85,51 @@ describe('BulkAttachmentManager — slot persistido no anexo', () => {
     )
   })
 })
+
+describe('BulkAttachmentManager — escolher dos meus arquivos (spec 86)', () => {
+  const inboxFile = (id: string, over: Partial<FileOut> = {}): FileOut => ({
+    id, workspace_id: 'ws', filename: `${id}.png`, kind: 'pdf', mime_type: 'application/pdf',
+    size_bytes: 10, uploaded_at: '2026-12-01T10:00:00', uploaded_by: null, doc_type: null,
+    classification: null, classified_at: null, in_inbox: true, links: [], jobs: [], ...over,
+  })
+
+  it('vincula os arquivos marcados ao bloco do custodiante', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.spyOn(api, 'listFiles').mockResolvedValue([
+      inboxFile('outro'),
+      inboxFile('wise', { doc_type: 'BROKER_POSITION', classification: {
+        doc_type: 'BROKER_POSITION', institution_id: 'fi-wise', account_id: null, credit_card_account_id: null,
+        period_start: null, period_end: '2026-11-30', confidence: 0.9, summary: 'Saldo Wise',
+      } }),
+    ])
+    const route = vi.spyOn(api, 'routeFile').mockResolvedValue({
+      file: inboxFile('wise', { in_inbox: false }), job_id: null, job_status: null, next_route: null,
+    })
+    mount('positions', 'fi-wise')
+    const pick = await screen.findByTestId('bulk-pick-from-files')
+    await waitFor(() => expect(pick).toHaveTextContent('Dos meus arquivos (2)'))
+    fireEvent.click(pick)
+    const dialog = await screen.findByRole('dialog', { name: 'Escolher arquivos de posições' })
+    const rows = await within(dialog).findAllByTestId('file-picker-row')
+    expect(rows[0]).toHaveTextContent('wise.png')  // o provável vem primeiro
+    expect(api.listFiles).toHaveBeenCalledWith(expect.objectContaining({ inbox: true }))
+    fireEvent.click(within(dialog).getByLabelText('wise.png'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Usar 1 arquivo' }))
+    await waitFor(() => expect(route).toHaveBeenCalledWith(
+      'wise', { type: 'snapshot', id: 'snap-1', institution_id: 'fi-wise', purpose: 'positions' }, 'BROKER_POSITION',
+    ))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('o seletor fecha no ESC', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.spyOn(api, 'listFiles').mockResolvedValue([])
+    mount('income')
+    fireEvent.click(await screen.findByTestId('bulk-pick-from-files'))
+    expect(await screen.findByRole('dialog', { name: 'Escolher arquivos de proventos' })).toBeInTheDocument()
+    expect(await screen.findByTestId('file-picker-empty')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
