@@ -437,6 +437,20 @@ def test_classify_does_not_override_user_doc_type(client, seed):
     assert r.json()["classification"]["doc_type"] == "OTHER"
 
 
+def test_reclassify_replaces_doc_type_the_classifier_set(client, seed):
+    set_llm_client(FakeLLM({"doc_type": "OTHER"}))
+    f = _upload(client, seed["tok"]).json()
+    assert client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"])).json()["doc_type"] == "OTHER"
+    set_llm_client(FakeLLM({"doc_type": "BROKER_POSITION", "institution_id": seed["fi"]}))
+    r = client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    assert r.json()["doc_type"] == "BROKER_POSITION"
+
+
+def test_classify_prompt_treats_balance_prints_as_positions(client, seed):
+    from numis_geek.services.files import _CLASSIFY_SYSTEM
+    assert "SALDO" in _CLASSIFY_SYSTEM and "fechamento" in _CLASSIFY_SYSTEM
+
+
 def test_classify_garbage_llm_output_falls_back_to_other(client, seed):
     class Garbage(FakeLLM):
         def call(self, **kw):
