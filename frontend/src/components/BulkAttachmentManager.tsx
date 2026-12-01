@@ -15,7 +15,6 @@ import {
 
 import {
   api,
-  getToken,
   type AttachmentKind,
   type AttachmentOut,
   type FileOut,
@@ -27,6 +26,8 @@ import BulkExtractReviewModal from './BulkExtractReviewModal'
 import BulkIncomeReviewModal from './BulkIncomeReviewModal'
 import { useFileIntake } from '../lib/useFileIntake'
 import { useEscapeKey } from '../lib/useEscapeKey'
+import { useThumb } from '../lib/fileThumb'
+import FilePreviewModal from './FilePreviewModal'
 import { FILES_CHANGED_EVENT, notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
 
 interface Props {
@@ -85,6 +86,7 @@ export default function BulkAttachmentManager({
   )
   const suggestedInbox = ranked.filter(r => r.suggested).slice(0, 3)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [previewAtt, setPreviewAtt] = useState<AttachmentOut | null>(null)
   const [linkingId, setLinkingId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
@@ -285,25 +287,10 @@ export default function BulkAttachmentManager({
     }
   }
 
-  async function handlePreview(att: AttachmentOut) {
-    // /download requires Bearer auth — fetch as blob and open the
-    // resulting object URL so the browser previews PNG/PDF inline.
-    setError(null)
-    try {
-      const token = getToken()
-      const r = await fetch(`/api/attachments/${att.id}/download`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      })
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
-      const blob = await r.blob()
-      const url = URL.createObjectURL(blob)
-      window.open(url, '_blank')
-      // Revoke after a delay so the new tab has time to load.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro abrindo preview')
-    }
+  function handlePreview(att: AttachmentOut) {
+    setPreviewAtt(att)
   }
+
 
   return (
     <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.02] p-3 space-y-2.5" data-testid="bulk-manager">
@@ -368,6 +355,8 @@ export default function BulkAttachmentManager({
           ))}
         </div>
       )}
+
+      {previewAtt && <FilePreviewModal file={previewAtt} onClose={() => setPreviewAtt(null)} />}
 
       {pickerOpen && (
         <InboxPicker
@@ -598,23 +587,36 @@ function InboxFileRow({ file, busy, disabled, onUse }: {
   onUse: () => void
 }) {
   const summary = file.classification?.summary
+  const [thumb, thumbRef] = useThumb(file)
+  const [previewing, setPreviewing] = useState(false)
+  const useBtn = (
+    <button type="button" onClick={() => { setPreviewing(false); onUse() }} disabled={disabled}
+      className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white">
+      {busy && <Loader2 className="w-3 h-3 animate-spin" />} Usar aqui
+    </button>
+  )
   return (
     <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/[0.04]"
       data-testid={`inbox-file-${file.id}`}>
-      <div className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-        <KindIcon kind={file.kind} />
-      </div>
+      <button type="button" ref={thumbRef} onClick={() => setPreviewing(true)} title="Ver arquivo"
+        aria-label={`Ver ${file.filename}`}
+        className="w-10 h-10 rounded-md shrink-0 overflow-hidden flex items-center justify-center bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:ring-2 hover:ring-indigo-400">
+        {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <KindIcon kind={file.kind} />}
+      </button>
       <div className="flex-1 min-w-0">
-        <div className="text-[12px] text-gray-900 dark:text-gray-100 truncate">{file.filename}</div>
-        <div className="text-[10px] text-gray-500 truncate">
+        <button type="button" onClick={() => setPreviewing(true)}
+          className="block max-w-full text-left text-[12px] text-gray-900 dark:text-gray-100 truncate hover:text-indigo-500">
+          {file.filename}
+        </button>
+        <div className="text-[10px] text-gray-500 line-clamp-2" title={summary ?? undefined}>
           {fmtSize(file.size_bytes)} · {file.uploaded_at.slice(8, 10)}/{file.uploaded_at.slice(5, 7)}
           {summary ? ` · ${summary}` : ''}
         </div>
       </div>
-      <button type="button" onClick={onUse} disabled={disabled}
-        className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white">
-        {busy && <Loader2 className="w-3 h-3 animate-spin" />} Usar aqui
-      </button>
+      {useBtn}
+      {previewing && (
+        <FilePreviewModal file={file} onClose={() => setPreviewing(false)} actions={useBtn} />
+      )}
     </div>
   )
 }

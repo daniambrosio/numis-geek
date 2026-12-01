@@ -1,0 +1,70 @@
+/* Pré-visualização de um arquivo na própria página (imagem ou PDF), para
+ * conferir antes de vincular. Fecha no ESC e clicando fora. */
+import { useEffect, useState } from 'react'
+import { ExternalLink, Loader2, X } from 'lucide-react'
+
+import { authedBlob } from '../lib/fileThumb'
+import { useEscapeKey } from '../lib/useEscapeKey'
+
+export default function FilePreviewModal({ file, onClose, actions }: {
+  file: { id: string; filename: string; kind: string; mime_type?: string }
+  onClose: () => void
+  /** Botões extras no rodapé (ex.: "Usar aqui"). */
+  actions?: React.ReactNode
+}) {
+  useEscapeKey(onClose)
+  const [url, setUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    let objectUrl: string | null = null
+    authedBlob(`/api/files/${file.id}/inline`)
+      .then(b => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(b)
+        setUrl(objectUrl)
+      })
+      .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : 'Erro ao abrir') })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [file.id])
+
+  const isPdf = file.kind === 'pdf' || file.mime_type === 'application/pdf'
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+      <div role="dialog" aria-label="Pré-visualização" onClick={e => e.stopPropagation()}
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-xl">
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-gray-200 dark:border-gray-800">
+          <span className="text-[13px] font-medium text-gray-900 dark:text-white truncate">{file.filename}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {url && (
+              <a href={url} target="_blank" rel="noreferrer" title="Abrir em outra aba"
+                className="text-gray-500 hover:text-indigo-500"><ExternalLink className="w-4 h-4" /></a>
+            )}
+            <button type="button" aria-label="Fechar" onClick={onClose} className="text-gray-500 hover:text-gray-900 dark:hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 min-h-[200px] overflow-auto flex items-center justify-center bg-gray-50 dark:bg-gray-950 p-2">
+          {error ? (
+            <span className="text-[12px] text-red-500">{error}</span>
+          ) : !url ? (
+            <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+          ) : isPdf ? (
+            <iframe src={url} title={file.filename} className="w-full h-[75vh] rounded" />
+          ) : file.kind === 'image' ? (
+            <img src={url} alt={file.filename} className="max-w-full max-h-[75vh] object-contain" />
+          ) : (
+            <a href={url} target="_blank" rel="noreferrer" className="text-[12px] text-indigo-500">Abrir arquivo</a>
+          )}
+        </div>
+        {actions && (
+          <div className="flex justify-end gap-2 px-4 py-2.5 border-t border-gray-200 dark:border-gray-800">{actions}</div>
+        )}
+      </div>
+    </div>
+  )
+}

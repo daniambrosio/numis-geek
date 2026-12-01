@@ -93,10 +93,14 @@ export function rankInboxForSlot(
     const fiHit = !!institutionId && c?.institution_id === institutionId
     return (fiHit ? 4 : 0) + (doc === wantDoc ? 2 : 0) + (doc === null || doc === 'OTHER' ? 1 : 0)
   }
+  // Sugerido = custodiante bate e o tipo não é do outro bloco (extrato de
+  // proventos não aparece em Posições e vice-versa).
+  const otherDoc: FileDocType = purpose === 'income' ? 'BROKER_POSITION' : 'BROKER_INCOME'
+  const docOf = (f: FileOut) => f.doc_type ?? f.classification?.doc_type ?? null
   return files
     .map(f => ({ f, s: score(f) }))
     .sort((a, b) => b.s - a.s || b.f.uploaded_at.localeCompare(a.f.uploaded_at))
-    .map(({ f, s }) => ({ file: f, suggested: s >= 4 }))
+    .map(({ f, s }) => ({ file: f, suggested: s >= 4 && docOf(f) !== otherDoc }))
 }
 
 /** Print colado vem como "image.png" — dá um nome que se acha depois. */

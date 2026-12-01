@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 import {
-  api, ApiError, getToken,
+  api, ApiError,
   type AssetOut, type FileDependent, type FileDocType,
   type FileOut, type FileTarget, type SnapshotItemOut, type UserOut, type WorkspaceOut,
 } from '../lib/api'
@@ -26,6 +26,7 @@ import {
   periodRange, PERIOD_LABEL, uploadToInbox, type Period, type RoutingContext, type Suggestion,
 } from '../lib/filesInbox'
 import { useEscapeKey } from '../lib/useEscapeKey'
+import { authedBlob, useThumb } from '../lib/fileThumb'
 import { useFileIntake } from '../lib/useFileIntake'
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,text/csv,.csv,.xlsx,.xls,.ofx,.qfx'
@@ -51,43 +52,6 @@ const JOB_LABEL: Record<string, string> = {
   PENDING: 'extraindo',
 }
 
-function authedBlob(path: string): Promise<Blob> {
-  const token = getToken()
-  return fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : undefined })
-    .then(r => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
-}
-
-/** Miniatura leve (`/thumb`, ≤160px) e só quando a linha aparece na tela. */
-function useThumb(file: FileOut): [string | null, (el: HTMLElement | null) => void] {
-  const [url, setUrl] = useState<string | null>(null)
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
-  useEffect(() => {
-    if (!el || visible) return
-    const io = new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting)) { setVisible(true); io.disconnect() }
-    }, { rootMargin: '200px' })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [el, visible])
-  useEffect(() => {
-    if (file.kind !== 'image' || !visible) return
-    let cancelled = false
-    let objectUrl: string | null = null
-    authedBlob(`/api/files/${file.id}/thumb`)
-      .then(b => {
-        if (cancelled) return
-        objectUrl = URL.createObjectURL(b)
-        setUrl(objectUrl)
-      })
-      .catch(() => { /* ícone */ })
-    return () => {
-      cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [file.id, file.kind, visible])
-  return [url, setEl]
-}
 
 function KindIcon({ kind }: { kind: string }) {
   if (kind === 'image') return <ImageIcon className="w-4 h-4" />

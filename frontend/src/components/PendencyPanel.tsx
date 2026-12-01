@@ -9,13 +9,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle, ChevronDown, Edit2, Loader2, Lock, RefreshCw, RotateCcw,
+  AlertTriangle, CheckCircle2, ChevronDown, Edit2, Loader2, Lock, RefreshCw, RotateCcw,
   Upload,
 } from 'lucide-react'
 
 import {
   api,
   type AssetOut,
+  type AttachmentOut,
+  type BulkExtractionJobSummary,
   type FinancialInstitutionOut,
   type SnapshotPendencyOut,
 } from '../lib/api'
@@ -23,6 +25,7 @@ import { Card, ClassBadge } from './ui'
 import { parseDecimal } from '../lib/parseDecimal'
 import { collapsedOf } from '../lib/tokens'
 import BulkAttachmentManager from './BulkAttachmentManager'
+import { FILES_CHANGED_EVENT } from '../lib/filesInbox'
 import ExtractionUploadModal from './ExtractionUploadModal'
 
 const MONTH_NAMES_SHORT = [
@@ -134,20 +137,50 @@ export default function PendencyPanel({
     ? Math.round((resolvedAssets / totalAssetsCount) * 100)
     : 0
 
-  // Per-group expand state. Default = SEMPRE expandido pra upload de
-  // proventos/extratos ficar visível mesmo quando todas pendências
-  // resolvidas. Fix 2026-08-01 após feedback do user: "nao tenho como
-  // fazer o upload do arquivo" quando grupo colapsava.
+  // Feedback 2026-12-01 — o fechamento é feito em duas etapas: primeiro os
+  // valores dos ativos, depois os proventos. Cada etapa mostra só o bloco
+  // dela por instituição, e o status de cada instituição fica no cabeçalho.
+  const [step, setStep] = useState<'positions' | 'income'>(pendingTotal > 0 ? 'positions' : 'income')
+
+  // Per-group expand state, por etapa. Default: instituição com algo a
+  // fazer na etapa fica aberta; a que já está ok fica fechada (clique no
+  // cabeçalho abre — o upload continua lá, fix 2026-08-01).
   const [userToggled, setUserToggled] = useState<Map<string, boolean>>(new Map())
-  function isExpanded(g: FIGroup): boolean {
-    const u = userToggled.get(g.name)
+  function isExpanded(key: string, done: boolean): boolean {
+    const u = userToggled.get(`${step}:${key}`)
     if (u !== undefined) return u
-    return true
+    return !done
   }
-  function toggleGroup(name: string, next: boolean) {
+  function toggleGroup(key: string, next: boolean) {
     const m = new Map(userToggled)
-    m.set(name, next)
+    m.set(`${step}:${key}`, next)
     setUserToggled(m)
+  }
+
+  // Status de proventos por instituição: anexos do bloco + jobs aplicados.
+  const [slotFiles, setSlotFiles] = useState<AttachmentOut[]>([])
+  const [jobs, setJobs] = useState<BulkExtractionJobSummary[]>([])
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      Promise.all([api.listSnapshotAttachments(snapshotId), api.listSnapshotExtractions(snapshotId)])
+        .then(([as_, js]) => { if (!cancelled) { setSlotFiles(as_); setJobs(js) } })
+        .catch(() => { /* status é acessório */ })
+    }
+    load()
+    window.addEventListener(FILES_CHANGED_EVENT, load)
+    window.addEventListener('focus', load)
+    return () => {
+      cancelled = true
+      window.removeEventListener(FILES_CHANGED_EVENT, load)
+      window.removeEventListener('focus', load)
+    }
+  }, [snapshotId, pendencies])
+  function incomeStatus(fiId: string): 'done' | 'file' | 'none' {
+    if (jobs.some(j => j.institution_id === fiId && j.source_hint === 'BROKER_INCOME' && j.status === 'CONFIRMED')) {
+      return 'done'
+    }
+    return slotFiles.some(a => a.institution_id === fiId && a.purpose === 'income') ? 'file' : 'none'
   }
 
   // Spec 58 — load FIs to map group name → id so each per-FI group can
@@ -223,22 +256,71 @@ export default function PendencyPanel({
         </div>
       </div>
 
-      {/* Spec 58 — per-FI groups, each with its own attachment manager.
-          Upload inside a group scopes the extraction job to that FI.
-          Grupos sem pendência aberta ainda aparecem (colapsados) pra
-          permitir upload de arquivos adicionais (ex.: proventos). */}
-      <div className="space-y-5">
-        {groups.map(g => {
+      {/* Etapas do fechamento (feedback 2026-12-01): 1) valores, 2) proventos. */}
+      {(() => {
+        const fiGroups = groups.filter(g => fiIdByShortName.get(g.name))
+        const incomeDone = fiGroups.filter(g => incomeStatus(fiIdByShortName.get(g.name)!) === 'done').length
+        const tabs: { k: 'positions' | 'income'; n: string; title: string; sub: string; ok: boolean }[] = [
+          { k: 'positions', n: '1', title: 'Valores dos ativos',
+            sub: pendingTotal > 0 ? `${pendingTotal} pendente${pendingTotal === 1 ? '' : 's'}` : 'tudo atualizado',
+            ok: pendingTotal === 0 },
+          { k: 'income', n: '2', title: 'Proventos',
+            sub: `${incomeDone} de ${fiGroups.length} instituições lançadas`, ok: fiGroups.length > 0 && incomeDone === fiGroups.length },
+        ]
+        return (
+          <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Etapa do fechamento">
+            {tabs.map(t => (
+              <button key={t.k} type="button" role="tab" aria-selected={step === t.k}
+                onClick={() => setStep(t.k)} data-testid={`closing-step-${t.k}`}
+                className={`text-left rounded-lg border px-3 py-2 transition-colors ${step === t.k
+                  ? 'border-indigo-500 bg-indigo-500/[0.06]'
+                  : 'border-gray-200 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700'}`}>
+                <div className="flex items-center gap-2 text-[12px] font-semibold text-gray-900 dark:text-gray-100">
+                  <span className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] ${t.ok
+                    ? 'bg-emerald-500 text-white' : step === t.k ? 'bg-indigo-500 text-white' : 'bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-400'}`}>
+                    {t.ok ? '✓' : t.n}
+                  </span>
+                  {t.title}
+                </div>
+                <div className={`text-[11px] mt-0.5 ${t.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500'}`}>{t.sub}</div>
+              </button>
+            ))}
+          </div>
+        )
+      })()}
+
+      <div className="space-y-3">
+        {(step === 'positions' ? groups : groups
+          .filter(g => fiIdByShortName.get(g.name))
+          .map(g => ({ g, st: incomeStatus(fiIdByShortName.get(g.name)!) }))
+          .sort((a, b) => Number(a.st === 'done') - Number(b.st === 'done') || a.g.name.localeCompare(b.g.name))
+          .map(x => x.g)
+        ).map(g => {
           const fiId = fiIdByShortName.get(g.name) ?? null
-          const expanded = isExpanded(g)
           const hasOpen = g.openItems.length > 0
+          const inc = fiId ? incomeStatus(fiId) : 'none'
+          const done = step === 'positions' ? !hasOpen : inc === 'done'
+          const expanded = isExpanded(g.name, done)
+          const status = step === 'positions'
+            ? (hasOpen
+                ? { text: `${g.openItems.length} sem valor`, cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
+                : { text: 'valores ok', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' })
+            : inc === 'done'
+              ? { text: 'proventos lançados', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' }
+              : inc === 'file'
+                ? { text: 'arquivo anexado · falta extrair/aplicar', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
+                : { text: 'sem arquivo de proventos', cls: 'bg-gray-500/10 text-gray-500' }
           return (
-            <div key={g.name} data-testid={`pendency-group-${g.name}`}>
+            <div key={g.name} data-testid={`pendency-group-${g.name}`}
+              className={`rounded-lg border ${done
+                ? 'border-emerald-500/20 bg-emerald-500/[0.03]'
+                : 'border-amber-500/30 bg-white/40 dark:bg-gray-900/30'}`}>
               <button
                 type="button"
                 onClick={() => toggleGroup(g.name, !expanded)}
-                className="w-full flex items-center justify-between mb-1.5 text-left hover:opacity-80 transition-opacity"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:opacity-80 transition-opacity"
                 data-testid={`pendency-group-toggle-${g.name}`}
+                aria-expanded={expanded}
               >
                 <div className="flex items-center gap-1.5">
                   <ChevronDown
@@ -246,42 +328,27 @@ export default function PendencyPanel({
                       expanded ? '' : '-rotate-90'
                     }`}
                   />
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-300">
+                  {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
+                  <div className={`text-[11px] font-semibold uppercase tracking-wider ${done
+                    ? 'text-gray-500' : 'text-gray-800 dark:text-gray-200'}`}>
                     {g.name}
                   </div>
                 </div>
-                <div className="text-[10px] text-gray-500 tnum">
-                  {hasOpen
-                    ? `${g.openItems.length} aberta${g.openItems.length === 1 ? '' : 's'}`
-                    : g.resolvedCount > 0
-                      ? `${g.resolvedCount} resolvida${g.resolvedCount === 1 ? '' : 's'}`
-                      : 'sem pendências'}
-                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full tnum ${status.cls}`} data-testid={`group-status-${g.name}`}>
+                  {status.text}
+                </span>
               </button>
               {expanded && (
-                <>
-                  <div
-                    className={`grid gap-3 ${fiId ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
-                  >
-                    <BulkAttachmentManager
-                      snapshotId={snapshotId}
-                      pendencies={pendencies}
-                      onResolved={onResolved}
-                      institutionId={fiId}
-                      purpose="positions"
-                    />
-                    {fiId && (
-                      <BulkAttachmentManager
-                        snapshotId={snapshotId}
-                        pendencies={pendencies}
-                        onResolved={onResolved}
-                        institutionId={fiId}
-                        purpose="income"
-                      />
-                    )}
-                  </div>
-                  {hasOpen && (
-                    <div className="space-y-2 mt-2">
+                <div className="px-3 pb-3 space-y-2">
+                  <BulkAttachmentManager
+                    snapshotId={snapshotId}
+                    pendencies={pendencies}
+                    onResolved={onResolved}
+                    institutionId={fiId}
+                    purpose={step === 'income' && fiId ? 'income' : 'positions'}
+                  />
+                  {step === 'positions' && hasOpen && (
+                    <div className="space-y-2">
                       {g.openItems.map(p => (
                         <PendencyRow
                           key={p.id}
@@ -293,7 +360,7 @@ export default function PendencyPanel({
                       ))}
                     </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           )
