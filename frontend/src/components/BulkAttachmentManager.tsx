@@ -9,7 +9,7 @@
  *     disable and show "Aguardando". */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Eye, FileText, Image as ImageIcon, Loader2, Sparkles, Trash2,
+  Eye, FileText, Image as ImageIcon, Inbox, Loader2, Search, Sparkles, Trash2,
   Upload as UploadIcon, X,
 } from 'lucide-react'
 
@@ -18,6 +18,7 @@ import {
   getToken,
   type AttachmentKind,
   type AttachmentOut,
+  type FileOut,
   type BulkExtractJobOut,
   type BulkExtractionJobSummary,
   type SnapshotPendencyOut,
@@ -25,6 +26,8 @@ import {
 import BulkExtractReviewModal from './BulkExtractReviewModal'
 import BulkIncomeReviewModal from './BulkIncomeReviewModal'
 import { useFileIntake } from '../lib/useFileIntake'
+import { useEscapeKey } from '../lib/useEscapeKey'
+import { notifyFilesChanged, rankInboxForSlot, useInboxFiles } from '../lib/filesInbox'
 
 interface Props {
   snapshotId: string
@@ -74,6 +77,15 @@ export default function BulkAttachmentManager({
   // isso, o filtro de visibleAttachments (que exige um job) esconde
   // anexos que ainda não foram extraídos.
   const [uploadedHere, setUploadedHere] = useState<Set<string>>(new Set())
+  // Feedback 2026-12-01 — o caminho principal é escolher um arquivo que já
+  // está na caixa de entrada (subido em /files); subir daqui continua valendo.
+  const inbox = useInboxFiles()
+  const ranked = useMemo(
+    () => rankInboxForSlot(inbox ?? [], institutionId, purpose), [inbox, institutionId, purpose],
+  )
+  const suggestedInbox = ranked.filter(r => r.suggested).slice(0, 3)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [linkingId, setLinkingId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -125,6 +137,28 @@ export default function BulkAttachmentManager({
       return jobByAttachmentId.has(att.id) || uploadedHere.has(att.id)
     })
   }, [attachments, jobByAttachmentId, institutionId, purpose, uploadedHere])
+
+  async function handleUseInbox(file: FileOut) {
+    setError(null)
+    setLinkingId(file.id)
+    try {
+      await api.routeFile(
+        file.id,
+        institutionId
+          ? { type: 'snapshot', id: snapshotId, institution_id: institutionId, purpose }
+          : { type: 'snapshot', id: snapshotId },
+        institutionId ? expectedHint : null,
+      )
+      setUploadedHere(prev => new Set(prev).add(file.id))
+      setPickerOpen(false)
+      await refresh()
+      notifyFilesChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erro ao usar o arquivo')
+    } finally {
+      setLinkingId(null)
+    }
+  }
 
   const handleFile = useCallback(async (file: File) => {
     setError(null)
@@ -283,21 +317,54 @@ export default function BulkAttachmentManager({
       >
         <div className="flex items-center gap-3">
           <div className="flex-1 text-[11px] text-gray-500">
-            Arraste, clique, ou cole (cmd+V) prints ou PDFs.
-            Cada anexo fica salvo; clique <strong>Extrair</strong> quando quiser processar.
+            Escolha um arquivo da caixa de entrada, ou arraste / cole (⌘V) um novo aqui.
+            Clique <strong>Extrair</strong> quando quiser processar.
           </div>
           <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            disabled={!!linkingId}
+            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white"
+            data-testid="bulk-inbox-pick"
+          >
+            <Inbox className="w-3 h-3" />
+            Caixa de entrada{inbox ? ` (${inbox.length})` : ''}
+          </button>
+          <button
+            type="button"
             onClick={intakeOpen}
             disabled={uploading}
-            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white"
+            className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50"
             data-testid="bulk-upload-pick"
           >
             {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadIcon className="w-3 h-3" />}
-            {uploading ? 'Carregando…' : 'Escolher'}
+            {uploading ? 'Carregando…' : 'Subir novo'}
           </button>
           <input ref={intakeInputRef} {...intakeInputAttrs} data-testid="bulk-upload-input" />
         </div>
       </div>
+
+      {suggestedInbox.length > 0 && (
+        <div className="space-y-1" data-testid="bulk-inbox-suggested">
+          <div className="text-[10px] uppercase tracking-wide text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1">
+            <Sparkles className="w-3 h-3" /> Na caixa de entrada, parece ser daqui
+          </div>
+          {suggestedInbox.map(({ file }) => (
+            <InboxFileRow key={file.id} file={file} busy={linkingId === file.id}
+              disabled={!!linkingId} onUse={() => void handleUseInbox(file)} />
+          ))}
+        </div>
+      )}
+
+      {pickerOpen && (
+        <InboxPicker
+          ranked={ranked}
+          title={isIncome ? 'Proventos do mês' : 'Posições do mês'}
+          linkingId={linkingId}
+          onUse={f => void handleUseInbox(f)}
+          onClose={() => { if (!linkingId) setPickerOpen(false) }}
+        />
+      )}
 
       {error && (
         <div className="flex items-start gap-2 text-[11px] text-red-600 dark:text-red-400" data-testid="bulk-manager-error">
@@ -508,5 +575,84 @@ function AttachmentRow({
         </button>
       </div>
     </li>
+  )
+}
+
+function InboxFileRow({ file, busy, disabled, onUse }: {
+  file: FileOut
+  busy: boolean
+  disabled: boolean
+  onUse: () => void
+}) {
+  const summary = file.classification?.summary
+  return (
+    <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/[0.04]"
+      data-testid={`inbox-file-${file.id}`}>
+      <div className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+        <KindIcon kind={file.kind} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[12px] text-gray-900 dark:text-gray-100 truncate">{file.filename}</div>
+        <div className="text-[10px] text-gray-500 truncate">
+          {fmtSize(file.size_bytes)} · {file.uploaded_at.slice(8, 10)}/{file.uploaded_at.slice(5, 7)}
+          {summary ? ` · ${summary}` : ''}
+        </div>
+      </div>
+      <button type="button" onClick={onUse} disabled={disabled}
+        className="shrink-0 h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[11px] bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white">
+        {busy && <Loader2 className="w-3 h-3 animate-spin" />} Usar aqui
+      </button>
+    </div>
+  )
+}
+
+function InboxPicker({ ranked, title, linkingId, onUse, onClose }: {
+  ranked: { file: FileOut; suggested: boolean }[]
+  title: string
+  linkingId: string | null
+  onUse: (f: FileOut) => void
+  onClose: () => void
+}) {
+  useEscapeKey(onClose)
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const shown = needle
+    ? ranked.filter(({ file }) => `${file.filename} ${file.classification?.summary ?? ''}`.toLowerCase().includes(needle))
+    : ranked
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div role="dialog" aria-label="Escolher da caixa de entrada" onClick={e => e.stopPropagation()}
+        className="w-full max-w-lg max-h-[80vh] flex flex-col bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-xl p-5 space-y-3">
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900 dark:text-white">Escolher da caixa de entrada</h2>
+            <p className="text-[12px] text-gray-500">{title} · {ranked.length} arquivo{ranked.length === 1 ? '' : 's'} sem destino</p>
+          </div>
+          <button type="button" aria-label="Fechar" onClick={onClose} className="text-gray-500 hover:text-gray-900 dark:hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <label className="relative block">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar pelo nome ou resumo…"
+            aria-label="Buscar na caixa de entrada"
+            className="w-full h-8 pl-8 pr-2 rounded-md border border-gray-200 dark:border-gray-700 bg-transparent text-[12px] text-gray-900 dark:text-gray-100" />
+        </label>
+        <div className="overflow-y-auto space-y-1.5 -mx-1 px-1">
+          {shown.length === 0 ? (
+            <div className="text-[12px] text-gray-500 italic py-4 text-center">
+              {ranked.length === 0 ? 'A caixa de entrada está vazia.' : 'Nada com esse nome.'}
+            </div>
+          ) : shown.map(({ file, suggested }) => (
+            <div key={file.id} className="relative">
+              {suggested && (
+                <span className="absolute -top-1.5 right-24 text-[9px] px-1.5 rounded bg-indigo-500 text-white">sugerido</span>
+              )}
+              <InboxFileRow file={file} busy={linkingId === file.id} disabled={!!linkingId} onUse={() => onUse(file)} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   )
 }
