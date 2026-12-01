@@ -514,3 +514,27 @@ def test_snapshot_item_link_label_names_the_asset(client, seed):
     assert link["route"] == "/snapshots/2026-10"
     legacy = client.get(f"/api/attachments?source_type=snapshot_item&source_id={item_id}", headers=H(seed["tok"]))
     assert [a["id"] for a in legacy.json()] == [f["id"]]
+
+
+def test_inbox_file_notes_sibling_already_in_open_snapshot(client, seed):
+    from numis_geek.models.portfolio_snapshot import SnapshotStatus
+    db = Session_()
+    open_id = str(uuid.uuid4())
+    db.add(PortfolioSnapshot(id=open_id, workspace_id=seed["ws"], period_end_date=date(2026, 11, 30),
+                             status=SnapshotStatus.IN_REVIEW))
+    db.commit()
+    db.close()
+    set_llm_client(FakeLLM({"doc_type": "BROKER_POSITION", "institution_id": seed["fi"]}))
+    linked = _upload(client, seed["tok"]).json()
+    client.post(f"/api/files/{linked['id']}/links",
+                json={"target_type": "snapshot", "target_id": open_id,
+                      "institution_id": seed["fi"], "purpose": "positions"},
+                headers=H(seed["tok"]))
+    f = _upload(client, seed["tok"]).json()
+    client.post(f"/api/files/{f['id']}/classify", headers=H(seed["tok"]))
+    inbox = client.get("/api/files?inbox=true", headers=H(seed["tok"])).json()
+    me = next(x for x in inbox if x["id"] == f["id"])
+    assert "Fechamento nov/26 · XP" in me["related_note"]
+    # o vinculado não leva nota
+    every = client.get("/api/files", headers=H(seed["tok"])).json()
+    assert next(x for x in every if x["id"] == linked["id"])["related_note"] is None

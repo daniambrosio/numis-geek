@@ -7,7 +7,7 @@
  * no bloco do custodiante no fechamento (spec 58), onde "Extrair" segue
  * manual.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon,
@@ -112,15 +112,22 @@ export default function Files() {
 
   const isSys = me?.role === 'sysadmin'
 
+  // Só a resposta da busca mais recente vale: trocar de aba rápido fazia a
+  // lista de "Todos" (mais lenta) chegar depois e sobrescrever a da caixa.
+  const reqSeq = useRef(0)
   const reload = useCallback(() => {
     if (!me) return
+    const seq = ++reqSeq.current
     Promise.all([
       api.listFiles({ inbox: tab === 'inbox', q: q.trim() || undefined, doc_type: docType || undefined }),
       api.filesInboxCount(),
     ])
-      .then(([list, count]) => { setFiles(list); setInboxTotal(count.count); setLoadError('') })
-      .catch(err => setLoadError(err instanceof Error ? err.message : 'Erro ao carregar.'))
-      .finally(() => setLoading(false))
+      .then(([list, count]) => {
+        if (seq !== reqSeq.current) return
+        setFiles(list); setInboxTotal(count.count); setLoadError('')
+      })
+      .catch(err => { if (seq === reqSeq.current) setLoadError(err instanceof Error ? err.message : 'Erro ao carregar.') })
+      .finally(() => { if (seq === reqSeq.current) setLoading(false) })
   }, [me, tab, q, docType])
 
   useEffect(() => { reload() }, [reload])
@@ -311,7 +318,7 @@ export default function Files() {
             <div className="inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-0.5" role="tablist">
               {([['inbox', 'Caixa de entrada'], ['all', 'Todos']] as [Tab, string][]).map(([k, label]) => (
                 <button key={k} type="button" role="tab" aria-selected={tab === k}
-                  onClick={() => { setTab(k); setLoading(true) }}
+                  onClick={() => { if (k !== tab) { setTab(k); setFiles([]); setLoading(true) } }}
                   className={`px-3 h-7 rounded-md text-[12px] ${tab === k
                     ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-sm'
                     : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}>
@@ -328,6 +335,11 @@ export default function Files() {
             </select>
           </div>
 
+          <p className="text-[11px] text-gray-500 mb-3" data-testid="files-tab-help">
+            {tab === 'inbox'
+              ? 'Caixa de entrada = arquivos ainda sem destino. Ao vincular, o arquivo sai daqui e continua em Todos.'
+              : 'Todos os arquivos, com e sem destino. Os vínculos aparecem em cada linha.'}
+          </p>
           {loadError && <p className="text-[12px] text-red-500">{loadError}</p>}
           {loading && <p className="text-[12px] text-gray-500">Carregando…</p>}
           {empty && (
@@ -430,6 +442,11 @@ function FileRow({
           </div>
         )}
 
+        {file.in_inbox && file.related_note && (
+          <div className="text-[11px] text-sky-600 dark:text-sky-400 inline-flex items-center gap-1" data-testid="file-related-note">
+            <Paperclip className="w-3 h-3" /> {file.related_note}. Este é outro arquivo, ainda sem destino.
+          </div>
+        )}
         {file.in_inbox && (
           <div className="flex flex-wrap items-center gap-2 text-[12px]" data-testid="file-suggestion">
             {suggestion ? (

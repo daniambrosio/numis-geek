@@ -159,6 +159,30 @@ describe('Files page (spec 86)', () => {
     )
   })
 
+  it('trocar de aba: resposta antiga não sobrescreve a nova (um clique basta)', async () => {
+    let resolveAll: (v: FileOut[]) => void = () => {}
+    vi.mocked(api.listFiles).mockImplementation(params =>
+      params?.inbox
+        ? Promise.resolve([fileOut({ id: 'in1', filename: 'sem-destino.png' })])
+        : new Promise<FileOut[]>(r => { resolveAll = r }))
+    renderPage()
+    await screen.findByText('sem-destino.png')
+    await userEvent.click(screen.getByRole('tab', { name: 'Todos' }))
+    expect(screen.queryByText('sem-destino.png')).toBeNull()        // lista antiga sai na hora
+    await userEvent.click(screen.getByRole('tab', { name: /Caixa de entrada/ }))
+    await screen.findByText('sem-destino.png')
+    resolveAll([fileOut({ id: 'old', filename: 'vinculado.png', in_inbox: false })])  // chega atrasada
+    await new Promise(r => setTimeout(r, 0))
+    expect(screen.queryByText('vinculado.png')).toBeNull()
+    expect(screen.getByText('sem-destino.png')).toBeInTheDocument()
+  })
+
+  it('mostra quando outro arquivo da mesma instituição já tem destino', async () => {
+    vi.mocked(api.listFiles).mockResolvedValue([fileOut({ related_note: 'Outro arquivo desta instituição já está em Fechamento nov/26 · Wise' })])
+    renderPage()
+    expect(await screen.findByTestId('file-related-note')).toHaveTextContent(/Fechamento nov\/26 · Wise\. Este é outro arquivo/)
+  })
+
   it('apagar bloqueado mostra o que depende do arquivo', async () => {
     vi.spyOn(api, 'deleteFile').mockRejectedValue(new ApiError('Esse arquivo gerou dados', 409, {
       message: 'Esse arquivo gerou dados no sistema e não pode ser apagado.',
