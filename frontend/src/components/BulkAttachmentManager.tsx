@@ -7,7 +7,7 @@
  *     state and exposes Preview / Extract / Re-extract / Remove actions.
  *   - Sequential queue: while one extraction runs, other Extract buttons
  *     disable and show "Aguardando". */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Eye, FileText, Image as ImageIcon, Inbox, Loader2, Search, Sparkles, Unlink,
   Upload as UploadIcon, X,
@@ -66,6 +66,8 @@ export default function BulkAttachmentManager({
   snapshotId, pendencies, onResolved, institutionId, purpose = 'positions',
 }: Props) {
   const isIncome = purpose === 'income'
+  // Proventos por FI extraem ao vincular/subir; Posições seguem em 2 passos.
+  const autoExtract = isIncome && !!institutionId
   const [attachments, setAttachments] = useState<AttachmentOut[]>([])
   const [jobs, setJobs] = useState<BulkExtractionJobSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -170,14 +172,18 @@ export default function BulkAttachmentManager({
       notifyFilesChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro ao usar o arquivo')
+      return
     } finally {
       setLinkingId(null)
     }
+    // Proventos em 1 clique (decisão 2026-12-01): vincular já extrai e abre a revisão.
+    if (autoExtract) await handleExtract(file.id)
   }
 
   const handleFile = useCallback(async (file: File) => {
     setError(null)
     setUploading(true)
+    let uploadedId: string | null = null
     try {
       const att = await api.uploadAttachment(
         'snapshot', snapshotId, file,
@@ -194,12 +200,16 @@ export default function BulkAttachmentManager({
         return next
       })
       await refresh()
+      uploadedId = att.id
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro no upload')
     } finally {
       setUploading(false)
     }
-  }, [snapshotId, refresh, institutionId, purpose])
+    // Exceção (decisão 2026-12-01): no bloco de Proventos todo arquivo é pra
+    // processar, então subir/colar já extrai e abre a revisão.
+    if (uploadedId && autoExtract) await extractRef.current(uploadedId)
+  }, [snapshotId, refresh, institutionId, purpose, autoExtract])
 
   // Spec 86 — entrada única (arrastar / clicar / hover + ⌘V). CMD-V só
   // responde com o cursor sobre o dropzone DESTE manager — sem isso, todos
@@ -243,6 +253,9 @@ export default function BulkAttachmentManager({
       setExtractingId(null)
     }
   }
+
+  const extractRef = useRef(handleExtract)
+  extractRef.current = handleExtract
 
   async function handleRevisar(jobId: string) {
     // Re-fetch the full extracted_json (the list endpoint only carries summary).
@@ -322,7 +335,9 @@ export default function BulkAttachmentManager({
         <div className="flex items-center gap-3">
           <div className="flex-1 text-[11px] text-gray-500">
             Escolha um arquivo da caixa de entrada, ou arraste / cole (⌘V) um novo aqui.
-            Clique <strong>Extrair</strong> quando quiser processar.
+            {autoExtract
+              ? <> A extração começa sozinha e a revisão abre quando terminar.</>
+              : <> Clique <strong>Extrair</strong> quando quiser processar.</>}
           </div>
           <button
             type="button"
