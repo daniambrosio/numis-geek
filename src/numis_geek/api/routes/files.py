@@ -467,6 +467,69 @@ def thumb_file(
     return FileResponse(cached, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
+_TABLE_MAX_ROWS = 1000
+_TABLE_MAX_COLS = 40
+
+
+class SheetOut(BaseModel):
+    name: str
+    rows: list[list[str]]
+
+
+class FileTableOut(BaseModel):
+    sheets: list[SheetOut]
+    truncated: bool = False
+    text: str | None = None   # OFX e outros textos que não são tabela
+
+
+@router.get("/{file_id}/table", response_model=FileTableOut)
+def table_file(
+    file_id: str,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: UserContext = Depends(get_current_user),
+):
+    """Planilha (xlsx/xls/csv) como linhas, para a pré-visualização na tela —
+    o browser não abre .xlsx (feedback 2026-12-01). Mesmo leitor da extração."""
+    import csv as _csv
+    from io import StringIO
+    try:
+        att = files_service.get_file(db, file_id, current_user)
+    except files_service.FileError as exc:
+        _raise(exc)
+    if att.kind.value in ("image", "pdf"):
+        raise HTTPException(status_code=415, detail="Use a pré-visualização da imagem/PDF.")
+    try:
+        payload = extraction_service._read_attachment_payload(att)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="File is missing on disk.")
+    except Exception as exc:  # planilha ilegível etc.
+        raise HTTPException(status_code=415, detail=f"Não deu para ler o arquivo: {exc}")
+    text = payload.text or ""
+    is_sheet = att.kind.value == "csv" or att.mime_type in extraction_service._XLSX_MIMES
+    if not is_sheet:
+        return FileTableOut(sheets=[], text=text[:200_000])
+    blocks: list[tuple[str, str]] = []
+    if text.startswith("# Sheet: "):
+        for chunk in text.split("# Sheet: ")[1:]:
+            name, _, body = chunk.partition("\n")
+            blocks.append((name.strip(), body))
+    else:
+        blocks.append((att.filename, text))
+    truncated = False
+    sheets: list[SheetOut] = []
+    for name, body in blocks:
+        rows: list[list[str]] = []
+        for i, row in enumerate(_csv.reader(StringIO(body.strip()))):
+            if i >= _TABLE_MAX_ROWS:
+                truncated = True
+                break
+            if len(row) > _TABLE_MAX_COLS:
+                truncated = True
+            rows.append(row[:_TABLE_MAX_COLS])
+        sheets.append(SheetOut(name=name, rows=rows))
+    return FileTableOut(sheets=sheets, truncated=truncated)
+
+
 @router.get("/{file_id}/inline")
 def inline_file(
     file_id: str,
