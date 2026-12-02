@@ -199,3 +199,51 @@ describe('BulkAttachmentManager — tirar do bloco não apaga o arquivo', () => 
     expect(del).not.toHaveBeenCalled()
   })
 })
+
+
+describe('BulkAttachmentManager — Proventos em 1 clique (decisão 2026-12-01)', () => {
+  it('"Usar aqui" no bloco de Proventos já extrai e abre a revisão', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.mocked(api.listFiles).mockResolvedValue([
+      inboxFile({ id: 'f-inc', filename: 'proventos-xp.pdf', doc_type: 'BROKER_INCOME',
+        classification: { ...inboxFile({}).classification!, doc_type: 'BROKER_INCOME', institution_id: 'fi-xp' } }),
+    ])
+    vi.spyOn(api, 'routeFile').mockResolvedValue({} as never)
+    const extract = vi.spyOn(api, 'createBulkIncomeForFI').mockResolvedValue({
+      id: 'job-1', status: 'FAILED', extracted_json: null, error_message: 'sem eventos',
+    } as never)
+    mount('income')
+    const box = await screen.findByTestId('bulk-inbox-suggested')
+    fireEvent.click(within(box).getByRole('button', { name: /Usar aqui/ }))
+    await waitFor(() => expect(extract).toHaveBeenCalledWith('snap-1', 'fi-xp', 'f-inc'))
+  })
+
+  it('subir arquivo no bloco de Proventos já extrai', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    vi.spyOn(api, 'uploadAttachment').mockResolvedValue(
+      att({ id: 'att-new', institution_id: 'fi-xp', purpose: 'income' }),
+    )
+    const extract = vi.spyOn(api, 'createBulkIncomeForFI').mockResolvedValue({
+      id: 'job-1', status: 'FAILED', extracted_json: null, error_message: 'x',
+    } as never)
+    const { container } = mount('income')
+    await waitFor(() => expect(api.listSnapshotAttachments).toHaveBeenCalled())
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['a,b'], 'extrato.csv', { type: 'text/csv' })] } })
+    await waitFor(() => expect(extract).toHaveBeenCalledWith('snap-1', 'fi-xp', 'att-new'))
+  })
+
+  it('em Posições subir não extrai sozinho', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([])
+    const upload = vi.spyOn(api, 'uploadAttachment').mockResolvedValue(
+      att({ id: 'att-new', institution_id: 'fi-xp', purpose: 'positions' }),
+    )
+    const extract = vi.spyOn(api, 'createBulkExtractForFI')
+    const { container } = mount('positions')
+    await waitFor(() => expect(api.listSnapshotAttachments).toHaveBeenCalled())
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['a,b'], 'extrato.csv', { type: 'text/csv' })] } })
+    await waitFor(() => expect(upload).toHaveBeenCalled())
+    expect(extract).not.toHaveBeenCalled()
+  })
+})
