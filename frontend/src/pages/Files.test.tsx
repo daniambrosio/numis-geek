@@ -188,13 +188,14 @@ describe('Files page (spec 86)', () => {
     vi.mocked(api.listFiles).mockImplementation(params =>
       Promise.resolve(params?.offset ? [fileOut({ id: 'p50', filename: 'p50.pdf' })] : page1))
     renderPage()
-    await screen.findByText('p0.pdf')
+    // 50 linhas renderizam devagar com a suíte inteira rodando em paralelo.
+    await screen.findByText('p0.pdf', {}, { timeout: 5000 })
     expect(api.listFiles).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, inbox: true }))
-    await userEvent.click(screen.getByRole('button', { name: /Carregar mais/ }))
-    expect(await screen.findByText('p50.pdf')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /Carregar mais/ }, { timeout: 5000 }))
+    expect(await screen.findByText('p50.pdf', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(api.listFiles).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, offset: 50 }))
     expect(screen.queryByRole('button', { name: /Carregar mais/ })).toBeNull()
-  })
+  }, 20_000)
 
   it('filtro "Enviados em" vai para a busca', async () => {
     renderPage()

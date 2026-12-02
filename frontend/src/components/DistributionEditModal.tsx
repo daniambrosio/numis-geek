@@ -140,7 +140,7 @@ export default function DistributionEditModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="flex-1 min-h-0 p-5 space-y-4 overflow-y-auto">
           <label className="block">
             <span className="text-[11px] uppercase tracking-wider font-medium text-gray-500">Tipo</span>
             <select
