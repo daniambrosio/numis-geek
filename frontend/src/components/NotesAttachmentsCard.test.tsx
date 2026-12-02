@@ -112,3 +112,30 @@ describe('NotesAttachmentsCard — auto-save das notas', () => {
     expect(textarea().value).toBe('do servidor')
   })
 })
+
+describe('NotesAttachmentsCard — pré-visualizar anexo (feedback 2026-12-01)', () => {
+  it('"Ver" abre a pré-visualização na página; ESC fecha', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['x'], { type: 'image/png' }))))
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    render(
+      <NotesAttachmentsCard
+        notes=""
+        onNotesSave={async () => {}}
+        sourceType="snapshot_item"
+        sourceId="i1"
+        attachments={[{
+          id: 'a1', workspace_id: 'ws', source_type: 'snapshot_item', source_id: 'i1', kind: 'image',
+          filename: 'santander.jpg', mime_type: 'image/jpeg', size_bytes: 100,
+          uploaded_at: '2026-12-01T12:00:00Z', uploaded_by: null, is_active: true,
+        } as never]}
+        onAttachmentsChanged={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    expect(await screen.findByRole('dialog', { name: 'Pré-visualização' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Pré-visualização' })).toBeNull()
+    vi.unstubAllGlobals()
+  })
+})

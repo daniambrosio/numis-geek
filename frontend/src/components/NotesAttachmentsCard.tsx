@@ -10,7 +10,8 @@
    - Drop zone — paste / drag / click; uploads via Spec 19 `POST /attachments`.
 */
 import { useEffect, useRef, useState } from 'react'
-import { Download, Trash2, Paperclip, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon, Loader2 } from 'lucide-react'
+import { Download, Eye, Trash2, Paperclip, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon, Loader2 } from 'lucide-react'
+import FilePreviewModal from './FilePreviewModal'
 
 import { api, type AttachmentOut, type AttachmentSourceType, getToken } from '../lib/api'
 import { filesFromClipboard } from '../lib/usePasteFiles'
@@ -495,6 +496,9 @@ function AttachmentRow({
   const kind = attachment.kind as AttachmentKind
   const isImg = kind === 'image'
   const imageUrl = useAttachmentImage(attachment.id, isImg)
+  // Feedback 2026-12-01: depois de processado, o arquivo no "Editar" do
+  // ativo do fechamento só tinha Baixar — sem como conferir na tela.
+  const [previewing, setPreviewing] = useState(false)
   return (
     <div
       className={`group flex items-center gap-3 px-2 py-2 -mx-2 rounded-lg transition-colors ${
@@ -504,7 +508,9 @@ function AttachmentRow({
       }`}
       data-testid="attachment-row"
     >
-      <div className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${
+      <button type="button" onClick={() => setPreviewing(true)} title="Ver arquivo"
+        aria-label={`Ver ${attachment.filename}`}
+        className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 overflow-hidden hover:ring-2 hover:ring-indigo-400 ${
         isImg ? 'bg-blue-500/15 text-blue-400' : 'bg-red-500/15 text-red-400'
       }`}>
         {isImg && imageUrl ? (
@@ -517,9 +523,12 @@ function AttachmentRow({
         ) : (
           <KindIcon kind={kind} />
         )}
-      </div>
+      </button>
       <div className="flex-1 min-w-0">
-        <div className="text-[12px] font-medium truncate text-gray-900 dark:text-white">{attachment.filename}</div>
+        <button type="button" onClick={() => setPreviewing(true)}
+          className="block max-w-full text-left text-[12px] font-medium truncate text-gray-900 dark:text-white hover:text-indigo-500">
+          {attachment.filename}
+        </button>
         <div className="text-[11px] text-gray-500 tnum flex items-center gap-1.5">
           {deleting ? (
             <>
@@ -533,6 +542,15 @@ function AttachmentRow({
       </div>
       {!deleting && (
         <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPreviewing(true)}
+            title="Ver"
+            aria-label="Ver"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-800"
+          >
+            <Eye className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={onDownload}
@@ -550,6 +568,9 @@ function AttachmentRow({
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+      {previewing && (
+        <FilePreviewModal file={attachment} onClose={() => setPreviewing(false)} />
       )}
     </div>
   )

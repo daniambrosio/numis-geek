@@ -137,6 +137,18 @@ export default function PendencyPanel({
     ? Math.round((resolvedAssets / totalAssetsCount) * 100)
     : 0
 
+  // Spec 58 — load FIs to map group name → id so each per-FI group can
+  // pass institutionId to its own BulkAttachmentManager.
+  const [fis, setFis] = useState<FinancialInstitutionOut[]>([])
+  useEffect(() => {
+    api.listFinancialInstitutions().then(setFis).catch(() => { /* silent */ })
+  }, [])
+  const fiIdByShortName = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const f of fis) m.set(f.short_name, f.id)
+    return m
+  }, [fis])
+
   // Feedback 2026-12-01 — o fechamento é feito em duas etapas: primeiro os
   // valores dos ativos, depois os proventos. Cada etapa mostra só o bloco
   // dela por instituição, e o status de cada instituição fica no cabeçalho.
@@ -203,19 +215,26 @@ export default function PendencyPanel({
       setCheckBusy(null)
     }
   }
-  const handleResolved = () => { setStatusTick(t => t + 1); onResolved() }
+  // Depois de aplicar/extrair, a instituição que estava aberta continua
+  // aberta mesmo virando "ok" — senão o bloco (e o arquivo recém-processado,
+  // com o preview) sumia na cara do user (feedback 2026-12-01).
+  const handleResolved = () => {
+    setUserToggled(prev => {
+      const m = new Map(prev)
+      for (const g of groups) {
+        const k = `${step}:${g.name}`
+        if (m.has(k)) continue
+        const fiId = fiIdByShortName.get(g.name)
+        const st = fiId ? incomeStatus(fiId) : 'none'
+        const done = step === 'positions' ? g.openItems.length === 0 : (st === 'done' || st === 'skipped')
+        if (!done) m.set(k, true)
+      }
+      return m
+    })
+    setStatusTick(t => t + 1)
+    onResolved()
+  }
 
-  // Spec 58 — load FIs to map group name → id so each per-FI group can
-  // pass institutionId to its own BulkAttachmentManager.
-  const [fis, setFis] = useState<FinancialInstitutionOut[]>([])
-  useEffect(() => {
-    api.listFinancialInstitutions().then(setFis).catch(() => { /* silent */ })
-  }, [])
-  const fiIdByShortName = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const f of fis) m.set(f.short_name, f.id)
-    return m
-  }, [fis])
 
   return (
     <Card padding="p-5" className="border-amber-500/30 bg-amber-500/[0.04]">
