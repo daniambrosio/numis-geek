@@ -9,7 +9,7 @@
  *     disable and show "Aguardando". */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Eye, FileText, Image as ImageIcon, Inbox, Loader2, Search, Sparkles, Trash2,
+  Eye, FileText, Image as ImageIcon, Inbox, Loader2, Search, Sparkles, Unlink,
   Upload as UploadIcon, X,
 } from 'lucide-react'
 
@@ -275,11 +275,15 @@ export default function BulkAttachmentManager({
       const next = new Set(prev); next.add(attachmentId); return next
     })
     try {
-      // Spec 86 — arquivo que também serve outro lugar só sai deste fechamento.
-      await api.deleteAttachment(attachmentId, { source_type: 'snapshot', source_id: snapshotId })
+      // Tirar daqui só desfaz o vínculo deste bloco — o arquivo não é apagado;
+      // sem outro vínculo, volta pra caixa de entrada (feedback 2026-12-01).
+      const att = attachments.find(a => a.id === attachmentId)
+      if (att?.link_id) await api.unlinkFile(attachmentId, att.link_id)
+      else await api.deleteAttachment(attachmentId, { source_type: 'snapshot', source_id: snapshotId })
       await refresh()
+      notifyFilesChanged()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao remover anexo')
+      setError(e instanceof Error ? e.message : 'Erro ao tirar o arquivo daqui')
     } finally {
       setDeletingIds(prev => {
         const next = new Set(prev); next.delete(attachmentId); return next
@@ -569,11 +573,11 @@ function AttachmentRow({
         <button
           onClick={onRemove}
           disabled={!canRemove}
-          title={canRemove ? 'Remover anexo' : 'Não dá pra remover (extração aplicada ou em curso)'}
+          title={canRemove ? 'Tirar deste fechamento (o arquivo volta para a caixa de entrada)' : 'Não dá pra tirar (extração aplicada ou em curso)'}
           className="h-7 w-7 inline-flex items-center justify-center rounded-md text-gray-400 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 disabled:cursor-not-allowed"
           data-testid={`attachment-remove-${att.id}`}
         >
-          <Trash2 className="w-3 h-3" />
+          <Unlink className="w-3 h-3" />
         </button>
       </div>
     </li>

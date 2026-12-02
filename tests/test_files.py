@@ -622,3 +622,14 @@ def test_table_preview_for_xlsx_and_csv(client, seed):
     img = _upload(client, seed["tok"]).json()
     assert client.get(f"/api/files/{img['id']}/table", headers=H(seed["tok"])).status_code == 415
     assert client.get(f"/api/files/{f['id']}/table", headers=H(seed["tok2"])).status_code == 404
+
+
+def test_remove_from_only_owner_unlinks_and_returns_to_inbox(client, seed):
+    """Feedback 2026-12-01 — o botão de tirar do fechamento/ativo não apaga o
+    arquivo: desfaz o vínculo e ele volta pra caixa de entrada."""
+    f = _upload(client, seed["tok"], target_type="asset", target_id=seed["asset"]).json()
+    r = client.delete(f"/api/attachments/{f['id']}?source_type=asset&source_id={seed['asset']}",
+                      headers=H(seed["tok"]))
+    assert r.status_code == 204
+    body = client.get(f"/api/files/{f['id']}", headers=H(seed["tok"])).json()
+    assert body["links"] == [] and body["in_inbox"] is True

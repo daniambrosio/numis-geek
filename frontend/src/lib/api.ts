@@ -2593,6 +2593,8 @@ export interface AttachmentOut {
   // 2026-09-05 — slot de origem de anexos de SNAPSHOT (bloco por FI).
   institution_id?: string | null
   purpose?: 'positions' | 'income' | null
+  // Spec 86 — vínculo (attachment_link) que trouxe o arquivo pra esta lista.
+  link_id?: string | null
 }
 
 // ── Files (Spec 86) ──────────────────────────────────────────────────────────

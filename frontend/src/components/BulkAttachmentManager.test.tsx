@@ -184,3 +184,18 @@ describe('BulkAttachmentManager — extrato bancário não é sugerido no fecham
     expect(within(dialog).getByTestId('inbox-file-type-f-bank')).toHaveTextContent('Extrato bancário')
   })
 })
+
+describe('BulkAttachmentManager — tirar do bloco não apaga o arquivo', () => {
+  it('desfaz só o vínculo deste bloco (o arquivo volta pra caixa de entrada)', async () => {
+    vi.spyOn(api, 'listSnapshotAttachments').mockResolvedValue([
+      att({ id: 'att-n', institution_id: 'fi-xp', purpose: 'positions', link_id: 'lnk-1' }),
+    ])
+    const unlink = vi.spyOn(api, 'unlinkFile').mockResolvedValue({} as never)
+    const del = vi.spyOn(api, 'deleteAttachment').mockResolvedValue(undefined)
+    mount('positions')
+    await screen.findByTestId('attachment-row-att-n')
+    fireEvent.click(screen.getByTitle(/Tirar deste fechamento/))
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith('att-n', 'lnk-1'))
+    expect(del).not.toHaveBeenCalled()
+  })
+})

@@ -10,7 +10,7 @@
    - Drop zone — paste / drag / click; uploads via Spec 19 `POST /attachments`.
 */
 import { useEffect, useRef, useState } from 'react'
-import { Download, Eye, Trash2, Paperclip, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon, Loader2 } from 'lucide-react'
+import { Download, Eye, Unlink, Paperclip, FileText, Image as ImageIcon, FileSpreadsheet, File as FileIcon, Loader2 } from 'lucide-react'
 import FilePreviewModal from './FilePreviewModal'
 
 import { api, type AttachmentOut, type AttachmentSourceType, getToken } from '../lib/api'
@@ -284,7 +284,7 @@ export default function NotesAttachmentsCard({
       const next = new Set(prev); next.add(id); return next
     })
     try {
-      // Spec 86 — se o arquivo também está em outro lugar, só sai daqui.
+      // Spec 86 — só desfaz o vínculo daqui; o arquivo fica em Arquivos.
       await api.deleteAttachment(id, { source_type: sourceType, source_id: sourceId })
       await onAttachmentsChanged()
     } catch (err) {
@@ -562,10 +562,11 @@ function AttachmentRow({
           <button
             type="button"
             onClick={onDelete}
-            title="Remover"
+            title="Tirar daqui (o arquivo continua em Arquivos)"
+            aria-label="Tirar daqui"
             className="w-7 h-7 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-red-400 hover:bg-red-500/10"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Unlink className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
