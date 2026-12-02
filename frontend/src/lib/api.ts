@@ -1979,6 +1979,14 @@ export const api = {
   },
   listSnapshotExtractions: (snapshot_id: string) =>
     request<BulkExtractionJobSummary[]>(`/snapshots/${snapshot_id}/extractions`),
+  // Etapa 2 do fechamento — custodiante "sem proventos este mês".
+  listIncomeChecks: (snapshot_id: string) =>
+    request<{ institution_id: string; status: string; created_at: string }[]>(`/snapshots/${snapshot_id}/income-checks`),
+  setIncomeCheck: (snapshot_id: string, institution_id: string) =>
+    request<{ institution_id: string; status: string; created_at: string }>(
+      `/snapshots/${snapshot_id}/income-checks/${institution_id}`, { method: 'PUT' }),
+  clearIncomeCheck: (snapshot_id: string, institution_id: string) =>
+    request<void>(`/snapshots/${snapshot_id}/income-checks/${institution_id}`, { method: 'DELETE' }),
 
   // Spec 54 — público, sem auth. Banner usa pra detectar deploy novo.
   version: () => request<VersionInfo>('/version'),

@@ -31,6 +31,7 @@ from numis_geek.models.portfolio_snapshot import (
     SnapshotPendency,
     PendencyReason,
     PendencyAction,
+    SnapshotIncomeCheck,
 )
 from numis_geek.models.integration_credential import (
     IntegrationCredential,

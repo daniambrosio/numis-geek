@@ -569,3 +569,28 @@ def test_list_files_offset_and_upload_date_filter(client, seed):
     assert {a["id"], b["id"]} <= ids
     none = client.get("/api/files?uploaded_to=2000-01-01", headers=H(seed["tok"])).json()
     assert none == []
+
+
+def test_snapshot_income_check_marks_and_clears(client, seed):
+    from numis_geek.models.portfolio_snapshot import SnapshotStatus
+    db = Session_()
+    snap_id = str(uuid.uuid4())
+    db.add(PortfolioSnapshot(id=snap_id, workspace_id=seed["ws"], period_end_date=date(2026, 12, 31),
+                             status=SnapshotStatus.IN_REVIEW))
+    db.commit()
+    db.close()
+    base = f"/api/snapshots/{snap_id}/income-checks"
+    assert client.get(base, headers=H(seed["tok"])).json() == []
+    r = client.put(f"{base}/{seed['fi']}", headers=H(seed["tok"]))
+    assert r.status_code == 200, r.text
+    again = client.put(f"{base}/{seed['fi']}", headers=H(seed["tok"]))   # idempotente
+    assert again.status_code == 200
+    rows = client.get(base, headers=H(seed["tok"])).json()
+    assert [(x["institution_id"], x["status"]) for x in rows] == [(seed["fi"], "none")]
+    # outro workspace não vê nem marca
+    assert client.get(base, headers=H(seed["tok2"])).status_code == 404
+    assert client.delete(f"{base}/{seed['fi']}", headers=H(seed["tok"])).status_code == 204
+    assert client.get(base, headers=H(seed["tok"])).json() == []
+    # fechamento fechado não aceita marcação
+    closed = client.put(f"/api/snapshots/{seed['snap']}/income-checks/{seed['fi']}", headers=H(seed["tok"]))
+    assert closed.status_code == 409
