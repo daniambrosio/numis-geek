@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, Loader2, X } from 'lucide-react'
 
 import { authedBlob } from '../lib/fileThumb'
-import { useEscapeKey } from '../lib/useEscapeKey'
 
 export default function FilePreviewModal({ file, onClose, actions }: {
   file: { id: string; filename: string; kind: string; mime_type?: string }
@@ -12,7 +11,18 @@ export default function FilePreviewModal({ file, onClose, actions }: {
   /** Botões extras no rodapé (ex.: "Usar aqui"). */
   actions?: React.ReactNode
 }) {
-  useEscapeKey(onClose)
+  // ESC fecha só a pré-visualização, não o modal por baixo (ex.: "Editar"
+  // do ativo, seletor da caixa de entrada): escuta na captura e para aqui.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
