@@ -190,7 +190,7 @@ export default function SnapshotItemEditModal({
         className="w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-2xl flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between">
+        <div className="shrink-0 px-5 py-3 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between">
           <div className="min-w-0">
             <div className="text-sm font-semibold truncate">
               {asset.ticker || asset.name}
@@ -215,7 +215,10 @@ export default function SnapshotItemEditModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        {/* Corpo rola; cabeçalho e rodapé (Salvar/Cancelar) ficam sempre à
+            vista — com anexos + área de ⌘V o corpo passava de 90vh e
+            empurrava os botões pra fora da tela (feedback 2026-12-01). */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4" data-testid="snapshot-item-modal-body">
           <div className="text-[11px] text-gray-500 grid grid-cols-2 gap-2">
             <div>
               <div className="uppercase tracking-wider font-semibold mb-1">Qtd</div>
@@ -343,7 +346,7 @@ export default function SnapshotItemEditModal({
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-gray-200 dark:border-gray-800 flex items-center justify-between">
+        <div className="shrink-0 px-5 py-3 border-t border-gray-200 dark:border-gray-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {confirmDelete ? (
               <>
