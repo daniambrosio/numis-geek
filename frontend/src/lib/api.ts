@@ -1866,6 +1866,8 @@ export const api = {
   patchFile: (id: string, body: { doc_type?: FileDocType | null; filename?: string }) =>
     request<FileOut>(`/files/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   classifyFile: (id: string) => request<FileOut>(`/files/${id}/classify`, { method: 'POST' }),
+  fileTable: (id: string) =>
+    request<{ sheets: { name: string; rows: string[][] }[]; truncated: boolean; text: string | null }>(`/files/${id}/table`),
   linkFile: (id: string, target: FileTarget) =>
     request<FileOut>(`/files/${id}/links`, {
       method: 'POST',
@@ -2591,6 +2593,8 @@ export interface AttachmentOut {
   // 2026-09-05 — slot de origem de anexos de SNAPSHOT (bloco por FI).
   institution_id?: string | null
   purpose?: 'positions' | 'income' | null
+  // Spec 86 — vínculo (attachment_link) que trouxe o arquivo pra esta lista.
+  link_id?: string | null
 }
 
 // ── Files (Spec 86) ──────────────────────────────────────────────────────────

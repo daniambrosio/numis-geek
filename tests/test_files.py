@@ -594,3 +594,42 @@ def test_snapshot_income_check_marks_and_clears(client, seed):
     # fechamento fechado não aceita marcação
     closed = client.put(f"/api/snapshots/{seed['snap']}/income-checks/{seed['fi']}", headers=H(seed["tok"]))
     assert closed.status_code == 409
+
+
+def test_table_preview_for_xlsx_and_csv(client, seed):
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Extrato"
+    ws.append(["Data", "Descrição", "Valor"])
+    ws.append(["2026-11-30", "Contribuição", 1500.5])
+    ws.append([uuid.uuid4().hex, None, None])   # conteúdo único (dedup por hash)
+    buf = io.BytesIO()
+    wb.save(buf)
+    f = _upload(client, seed["tok"], content=buf.getvalue(), name="Extrato_do_Participante.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").json()
+    r = client.get(f"/api/files/{f['id']}/table", headers=H(seed["tok"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["sheets"][0]["name"] == "Extrato"
+    assert body["sheets"][0]["rows"][:2] == [["Data", "Descrição", "Valor"], ["2026-11-30", "Contribuição", "1500.5"]]
+
+    c = _upload(client, seed["tok"], content=f"a,b\n1,{uuid.uuid4().hex}\n".encode(), name="x.csv", mime="text/csv").json()
+    rows = client.get(f"/api/files/{c['id']}/table", headers=H(seed["tok"])).json()["sheets"][0]["rows"]
+    assert rows[0] == ["a", "b"] and len(rows) == 2
+    # imagem não tem tabela; outro workspace não vê
+    img = _upload(client, seed["tok"]).json()
+    assert client.get(f"/api/files/{img['id']}/table", headers=H(seed["tok"])).status_code == 415
+    assert client.get(f"/api/files/{f['id']}/table", headers=H(seed["tok2"])).status_code == 404
+
+
+def test_remove_from_only_owner_unlinks_and_returns_to_inbox(client, seed):
+    """Feedback 2026-12-01 — o botão de tirar do fechamento/ativo não apaga o
+    arquivo: desfaz o vínculo e ele volta pra caixa de entrada."""
+    f = _upload(client, seed["tok"], target_type="asset", target_id=seed["asset"]).json()
+    r = client.delete(f"/api/attachments/{f['id']}?source_type=asset&source_id={seed['asset']}",
+                      headers=H(seed["tok"]))
+    assert r.status_code == 204
+    body = client.get(f"/api/files/{f['id']}", headers=H(seed["tok"])).json()
+    assert body["links"] == [] and body["in_inbox"] is True

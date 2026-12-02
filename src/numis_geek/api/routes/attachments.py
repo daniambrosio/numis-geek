@@ -190,15 +190,16 @@ def delete_attachment(
     if current_user.role != UserRole.sysadmin and att.workspace_id != current_user.workspace_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found.")
 
-    # Spec 86 — removing from one owner while the file still serves others
-    # only drops that link; the file stays.
+    # Spec 86 — "remover" de um lugar (fechamento, ativo, lançamento…) só
+    # desfaz o vínculo; o arquivo fica (sem vínculo volta pra caixa de
+    # entrada). Apagar de vez é só na página Arquivos (feedback 2026-12-01).
     if source_type and source_id:
         try:
             source_enum = files_service.parse_target_type(source_type)
         except files_service.FileError as exc:
             _raise(exc)
         link = att.link_for(source_enum, source_id)
-        if link is not None and len(att.links) > 1:
+        if link is not None:
             att.links.remove(link)
             db.flush()
             actor = db.get(User, current_user.user_id)
