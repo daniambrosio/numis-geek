@@ -299,3 +299,44 @@ def test_filter_by_type(client, seed):
     assert r.status_code == 200
     items = r.json()["items"]
     assert all(it["type"] == "DIVIDEND" for it in items)
+
+
+def test_brl_distribution_always_stores_fx_1(client, seed):
+    """Feedback 2026-12-03 — provento em R$ salvo pelo form/edição gravava a
+    PTAX do dia; a tela de Proventos (net × fx_rate) contava ~5×."""
+    r = client.post("/api/distributions", json={
+        "financial_institution_id": seed["fi_id"],
+        "asset_id": seed["asset_brl"],
+        "type": "INTEREST",
+        "event_date": _today(),
+        "gross_amount": 218.81,
+        "currency": "BRL",
+        "fx_rate": 5.88,
+    }, headers=auth(seed["admin_token"]))
+    assert r.status_code == 201, r.text
+    assert r.json()["fx_rate"] == 1.0
+    did = r.json()["id"]
+    u = client.put(f"/api/distributions/{did}", json={
+        "financial_institution_id": seed["fi_id"],
+        "asset_id": seed["asset_brl"],
+        "type": "INTEREST",
+        "event_date": _today(),
+        "gross_amount": 218.81,
+        "currency": "BRL",
+        "fx_rate": 5.88,
+    }, headers=auth(seed["admin_token"]))
+    assert u.status_code == 200, u.text
+    assert u.json()["fx_rate"] == 1.0
+
+
+def test_usd_distribution_keeps_fx(client, seed):
+    r = client.post("/api/distributions", json={
+        "financial_institution_id": seed["fi_id"],
+        "asset_id": seed["asset_usd"],
+        "type": "DIVIDEND",
+        "event_date": _today(),
+        "gross_amount": 10,
+        "currency": "USD",
+        "fx_rate": 5.0,
+    }, headers=auth(seed["admin_token"]))
+    assert r.json()["fx_rate"] == 5.0
