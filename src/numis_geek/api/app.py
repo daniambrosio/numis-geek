@@ -40,6 +40,7 @@ from numis_geek.api.routes import (
     sysadmin_logs,
     tags,
     transactions,
+    expenses,
     target_allocation,
     users,
     valuation,
@@ -110,6 +111,7 @@ app.include_router(tags.router, prefix="/api")
 app.include_router(credit_cards.router, prefix="/api")
 app.include_router(credit_cards.invoice_router, prefix="/api")
 app.include_router(transactions.router, prefix="/api")
+app.include_router(expenses.router, prefix="/api")
 app.include_router(scheduled_transactions.rules_router, prefix="/api")
 app.include_router(scheduled_transactions.router, prefix="/api")
 app.include_router(statement_imports.router, prefix="/api")

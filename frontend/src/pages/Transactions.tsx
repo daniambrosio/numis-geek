@@ -97,7 +97,8 @@ export default function Transactions() {
   const [partyId, setPartyId] = useState('')
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
-  const [from, setFrom] = useState(defaultFrom())
+  // Spec 74 — o badge "sem categoria" do /expenses chega com ?from=…&uncategorized=1.
+  const [from, setFrom] = useState(() => searchParams.get('from') || defaultFrom())
   const [to, setTo] = useState('')
 
   const [composer, setComposer] = useState<ComposerState>(null)
@@ -149,8 +150,10 @@ export default function Transactions() {
   const checkingIds = useMemo(() => new Set(accounts.filter(a => a.account_type === 'checking').map(a => a.id)), [accounts])
   // Spec 71 — "ver N movimentações deste arquivo" (histórico de imports).
   const importJobId = searchParams.get('extraction_job_id') ?? ''
+  const uncategorized = searchParams.get('uncategorized') === '1'
   const filters = useMemo(() => ({
     extraction_job_id: importJobId || undefined,
+    uncategorized: uncategorized || undefined,
     from: importJobId ? undefined : (from || undefined),
     to: to || undefined,
     account_id: sources.filter(s => checkingIds.has(s)),
@@ -159,7 +162,7 @@ export default function Transactions() {
     category_id: rootCats.length ? subIdsForRoots(categories, rootCats) : undefined,
     party_id: partyId || undefined,
     search: debounced || undefined,
-  }), [importJobId, from, to, sources, checkingIds, rootCats, categories, partyId, debounced])
+  }), [importJobId, uncategorized, from, to, sources, checkingIds, rootCats, categories, partyId, debounced])
 
   const reload = useCallback(() => {
     // Raiz selecionada sem subs → nada casa; evita mandar filtro vazio (= todos).
@@ -303,6 +306,17 @@ export default function Transactions() {
             <button type="button" className="underline" onClick={() => {
               const next = new URLSearchParams(searchParams)
               next.delete('extraction_job_id')
+              setSearchParams(next, { replace: true })
+            }}>limpar filtro</button>
+          </div>
+        )}
+
+        {uncategorized && (
+          <div data-testid="uncategorized-filter" className="flex items-center gap-2 text-[12px] rounded-lg px-3 py-2 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+            <span>Só movimentações sem categoria (fora pagamentos de fatura e transferências)</span>
+            <button type="button" className="underline" onClick={() => {
+              const next = new URLSearchParams(searchParams)
+              next.delete('uncategorized')
               setSearchParams(next, { replace: true })
             }}>limpar filtro</button>
           </div>

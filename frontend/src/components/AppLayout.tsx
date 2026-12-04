@@ -4,7 +4,7 @@ import {
   LayoutDashboard, TrendingUp, Compass, LineChart, ArrowDownUp, Coins, Wallet,
   CreditCard, FileText, ArrowLeftRight, Target, Building2, Layers, ScrollText, ShieldCheck,
   ChevronDown, Search, Plus, Sun, Moon, Monitor, Eye, EyeOff,
-  Plug, DollarSign, Sparkles, ClipboardCheck, Sigma, BookUser, CalendarClock, Inbox,
+  Plug, DollarSign, Sparkles, ClipboardCheck, Sigma, BookUser, CalendarClock, Inbox, PieChart,
 } from 'lucide-react'
 import { getTheme, applyTheme, type Theme } from '../lib/theme'
 import { getPrivacy, togglePrivacy } from '../lib/privacy'
@@ -57,6 +57,7 @@ const NAV: NavEntry[] = [
 
   { kind: 'section', label: 'Caixa & Cartões' },
   { kind: 'item', label: 'Movimentações', href: '/transactions', icon: Wallet },
+  { kind: 'item', label: 'Despesas', href: '/expenses', icon: PieChart },
   { kind: 'item', label: 'Contas a Pagar/Receber', href: '/scheduled-transactions', icon: CalendarClock },
   { kind: 'item', label: 'Cartões', href: '/credit-cards', icon: CreditCard },
   { kind: 'item', label: 'Faturas', href: '/invoices', icon: FileText },
