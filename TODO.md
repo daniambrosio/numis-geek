@@ -116,6 +116,11 @@ item concluído ou dropado sai daqui e vai pro `TODO-done.md` (com data).
   (CreditCards, CreditCardDetail com "Fechar fatura", Categories, Parties), badge de
   contagem de Cartões/Faturas no sidebar e spec 68 atualizada com o 4b014a6.
 
+## Backlog (sem pressa)
+
+- [ ] `[claude]` **Anexar boleto em Contas a Pagar/Receber** (e "conta a pagar" como destino na caixa
+  de entrada). User 2026-12-04: "não faz falta, podemos ter, mas não precisa ser agora".
+
 ## Import / extração
 
 - [x] ~~**Parcelas faltantes no import + faturas futuras na previsão**~~ FEITO em 6c9febe
