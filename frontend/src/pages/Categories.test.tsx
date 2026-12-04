@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import Categories from './Categories'
 import { api, type CategoryOut, type UserOut } from '../lib/api'
+import { summaryFixture } from '../test/expensesFixture'
 
 const admin: UserOut = {
   id: 'u1', email: 'd@x.com', name: 'Dani', role: 'admin',
@@ -39,6 +40,7 @@ describe('Categories page (spec 68)', () => {
     vi.spyOn(api, 'listSnapshots').mockResolvedValue([])
     vi.spyOn(api, 'listCreditCards').mockResolvedValue([])
     vi.spyOn(api, 'listInvoices').mockResolvedValue([])
+    vi.spyOn(api, 'expensesSummary').mockResolvedValue({ ...summaryFixture(), months: [] })
   })
 
   it('árvore: raiz sem badge, toda sub com badge de tipo', async () => {
@@ -89,5 +91,31 @@ describe('Categories page (spec 68)', () => {
     vi.spyOn(api, 'listCategories').mockRejectedValue(new Error('falhou 500'))
     renderPage()
     expect(await screen.findByText('falhou 500')).toBeInTheDocument()
+  })
+
+  it('relatório (spec 74): subcategoria × mês agrupada pela raiz, renda separada', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(member)
+    vi.spyOn(api, 'listCategories').mockResolvedValue([
+      cat({ id: 'r1', name: 'Alimentação' }),
+      cat({ id: 's1', name: 'Mercado', parent_id: 'r1', kind: 'EXPENSE' }),
+      cat({ id: 'r2', name: 'Trabalho' }),
+      cat({ id: 's2', name: 'Salário', parent_id: 'r2', kind: 'INCOME' }),
+    ])
+    vi.spyOn(api, 'expensesSummary').mockResolvedValue(summaryFixture())
+    renderPage()
+    const table = await screen.findByTestId('category-report')
+    expect(within(table).getAllByText('Mercado')).toHaveLength(1)
+    expect(within(table).getByText('Subtotal renda')).toBeInTheDocument()
+    expect(within(table).getAllByText('Subtotal despesa').length).toBeGreaterThan(0)
+    expect(within(table).getByText('Sem categoria')).toBeInTheDocument()
+  })
+
+  it('relatório vazio e erro do relatório não derrubam a árvore', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(member)
+    vi.spyOn(api, 'listCategories').mockResolvedValue([cat({ id: 'r1', name: 'Moradia' })])
+    vi.spyOn(api, 'expensesSummary').mockRejectedValue(new Error('relatório 500'))
+    renderPage()
+    expect(await screen.findByText('relatório 500')).toBeInTheDocument()
+    expect(await screen.findByText('Moradia')).toBeInTheDocument()
   })
 })

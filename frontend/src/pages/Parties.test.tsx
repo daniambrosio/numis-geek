@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import Parties from './Parties'
 import { api, type PartyOut, type UserOut } from '../lib/api'
+import { summaryFixture } from '../test/expensesFixture'
 
 const admin: UserOut = {
   id: 'u1', email: 'd@x.com', name: 'Dani', role: 'admin',
@@ -44,6 +45,7 @@ describe('Parties page (spec 68)', () => {
     vi.spyOn(api, 'listSnapshots').mockResolvedValue([])
     vi.spyOn(api, 'listCreditCards').mockResolvedValue([])
     vi.spyOn(api, 'listInvoices').mockResolvedValue([])
+    vi.spyOn(api, 'expensesSummary').mockResolvedValue({ ...summaryFixture(), top_parties_12m: [] })
   })
 
   it('lista com tipo e contagem de aliases', async () => {
@@ -102,5 +104,16 @@ describe('Parties page (spec 68)', () => {
     vi.spyOn(api, 'listParties').mockRejectedValue(new Error('falhou 500'))
     renderPage()
     expect(await screen.findByText('falhou 500')).toBeInTheDocument()
+  })
+
+  it('relatório (spec 74): despesa por fornecedor com total, média e nº de movimentações', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(member)
+    vi.spyOn(api, 'listParties').mockResolvedValue([])
+    vi.spyOn(api, 'expensesSummary').mockResolvedValue(summaryFixture())
+    renderPage()
+    const table = await screen.findByTestId('parties-report')
+    expect(within(table).getByText('Pão de Açúcar')).toBeInTheDocument()
+    expect(within(table).getByText('R$ 1.700')).toBeInTheDocument()
+    expect(within(table).getByText('R$ 850')).toBeInTheDocument()
   })
 })
