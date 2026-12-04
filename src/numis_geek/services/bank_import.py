@@ -62,6 +62,13 @@ BANK_HINTS = (ExtractionSourceHint.BANK_STATEMENT, ExtractionSourceHint.CARD_INV
 
 CENT = Decimal("0.01")
 INSTALLMENT_AMOUNT_TOL = Decimal("0.05")     # R$ 0,05 — arredondamento do emissor
+
+
+def _installment_tol(total: int | None) -> Decimal:
+    """O emissor joga o resto da divisão na 1ª parcela: até (Y−1) centavos
+    de diferença entre a 1ª e as demais (R$ 299,99 em 12x = 25,10 + 11×24,99).
+    Parcela prevista copiada da 1ª precisa casar com a real (audit 2026-12-04)."""
+    return max(INSTALLMENT_AMOUNT_TOL, Decimal(total or 0) * CENT)
 INSTALLMENT_DATE_TOL_DAYS = 3
 INVOICE_PAYMENT_PCT = Decimal("0.01")        # ±1% (deliberadamente estrito)
 INVOICE_PAYMENT_GRACE_DAYS = 10              # até due_date + 10
@@ -335,7 +342,11 @@ def _resolve_party(
         p = aliases.get(k)
         if p is not None and p.is_active:
             return {"mode": "existing", "party_id": p.id, "party_name": p.name, "alias": k, "source": "alias"}
-    pk = _prefix_alias(alias, aliases)
+    # Prefixo só cobre truncamento de texto fixo (IOF, tarifa, compra). Em
+    # Pix/TED o nome da pessoa vem no fim: "PIX TRANSF ANA" é prefixo de
+    # "PIX TRANSF ANALU" — pessoa errada (audit 2026-12-04).
+    has_person = kind in ("PIX", "TED") or bool((counterparty or "").strip())
+    pk = None if has_person else _prefix_alias(alias, aliases)
     if pk is not None:
         p = aliases[pk]
         return {"mode": "existing", "party_id": p.id, "party_name": p.name, "alias": alias, "source": "alias"}
@@ -532,7 +543,27 @@ def _doc_invoice(db: Session, sc: _Scope, payload: dict, line_dates: list[date])
             Transaction.event_date >= due - timedelta(days=3),
             Transaction.event_date <= due + timedelta(days=PAYMENT_TX_DATE_TOL_DAYS),
         ).all()
-        cands = [t for t in rows if abs(abs(Decimal(t.amount)) - total) <= CENT]
+        # Audit 2026-12-04: valor igual não basta — um Pix de aluguel de
+        # R$ 1.000,00 no vencimento virava "pagamento" e perdia a categoria.
+        # Só débito com cara de cartão (PGTO/FATURA/CARTAO, ou o nome do
+        # cartão/banco) e que não quita uma conta a pagar.
+        card_words = set(_WORD.findall(normalize_description(sc.card.name or "").upper()))
+        fi = db.get(FinancialInstitution, sc.card.financial_institution_id)
+        if fi is not None:
+            card_words |= set(_WORD.findall(normalize_description(fi.short_name or "").upper()))
+        card_words -= {"CARTAO", "CARD", "VISA", "MASTERCARD", "MASTER", "ELO", "BLACK", "GOLD", "PLATINUM", "INFINITE"}
+        settles = {tid for (tid,) in db.query(ScheduledTransaction.paid_by_transaction_id).filter(
+            ScheduledTransaction.paid_by_transaction_id.in_([t.id for t in rows]),
+        ).all()} if rows else set()
+
+        def card_like(t: Transaction) -> bool:
+            norm = normalize_description(t.description or "").upper()
+            words = set(_WORD.findall(norm))
+            return (_looks_like_card_payment_debit(t.description or "")
+                    or bool(words & {"CARTAO", "CARD", "FATURA"}) or bool(words & card_words))
+
+        cands = [t for t in rows if abs(abs(Decimal(t.amount)) - total) <= CENT
+                 and t.id not in settles and card_like(t)]
         if len(cands) == 1:
             t = cands[0]
             acc = db.get(Account, t.checking_account_id)
@@ -811,9 +842,15 @@ def _classify_bank_import(
         if dup is not None:
             used_tx.add(dup.id)
             linked = _already_linked(dup)
+            default = "skip" if linked else "reconcile"
+            if reason == "possible_duplicate" and not _shares_word(dup.description, r["description"]):
+                # Audit 2026-12-04: mesmo valor ±2 dias mas nenhuma palavra em
+                # comum (UBER 31/03 × IFOOD 01/04) — avisa, mas o default é
+                # importar: perder um gasto em silêncio é pior que conferir.
+                default = "import_anyway"
             r.update(bucket="duplicate", duplicate={**_tx_brief(dup), "reason": reason},
                      actions=["skip", "import_anyway"] if linked else ["reconcile", "skip", "import_anyway"],
-                     default_action="skip" if linked else "reconcile")
+                     default_action=default)
             rows.append(r)
             continue
         # k-ésima linha idêntica NO MESMO arquivo sem par no banco: é outro
@@ -853,7 +890,7 @@ def _classify_bank_import(
         r.update(bucket="new", actions=["import", "skip"], default_action="import")
         rows.append(r)
 
-    _assign_occurrences(db, pending_sched, occurrence_ids)
+    _assign_occurrences(db, pending_sched, occurrence_ids, active_subs)
 
     # new card lines into a PAID invoice can't go in
     if invoice_info and invoice_info["blocked"]:
@@ -953,7 +990,7 @@ def _rule_pay_kinds(db: Session, pool: list[ScheduledTransaction]) -> dict[str, 
 
 def _assign_occurrences(
     db: Session, pending: list[tuple[dict, list[tuple[float, ScheduledTransaction, list[str]]]]],
-    occurrence_ids: dict[str, list[str]],
+    occurrence_ids: dict[str, list[str]], active_subs: dict[str, str] | None = None,
 ) -> None:
     """Best-match global: todos os pares (linha, ocorrência) por score
     decrescente; uma linha por ocorrência. "Marcar pago" vira default só com
@@ -993,7 +1030,9 @@ def _assign_occurrences(
         # alias, nada de criar fornecedor a partir da descrição do banco.
         if r["party"]["mode"] != "existing":
             r["party"] = {"mode": "none", "alias": r["party"].get("alias"), "from_occurrence": True}
-        if best.category_id and r.get("category_source") != "user":
+        # categoria inativa da ocorrência derrubava o apply inteiro (audit 2026-12-04)
+        if best.category_id and r.get("category_source") != "user" and (
+                active_subs is None or best.category_id in active_subs):
             r["category_id"] = best.category_id   # curado pelo usuário na conta
             r["category_source"] = "occurrence"
         r.update(bucket="scheduled", scheduled=sched, actions=["settle", "import", "skip"], default_action="settle")
@@ -1109,7 +1148,7 @@ def _match_installment(existing: list[Transaction], r: dict, used: set[str]) -> 
         and t.installment_number == r["installment_number"]
         and t.installment_total == r["installment_total"]
         and normalize_description(t.description) == norm
-        and abs(Decimal(t.amount) - amount) <= INSTALLMENT_AMOUNT_TOL
+        and abs(Decimal(t.amount) - amount) <= _installment_tol(r["installment_total"])
         and abs((t.event_date - d).days) <= INSTALLMENT_DATE_TOL_DAYS
     ]
     cands.sort(key=lambda t: (abs((t.event_date - d).days), abs(Decimal(t.amount) - amount)))
@@ -1126,7 +1165,7 @@ def _find_installment(existing: list[Transaction], r: dict, k: int) -> Transacti
     for t in existing:
         if (t.installment_number != k or t.installment_total != r["installment_total"]
                 or normalize_description(t.description) != norm
-                or abs(Decimal(t.amount) - amount) > INSTALLMENT_AMOUNT_TOL):
+                or abs(Decimal(t.amount) - amount) > _installment_tol(r["installment_total"])):
             continue
         if abs((tx_svc.add_months(t.event_date, -(k - 1)) - original).days) <= INSTALLMENT_DATE_TOL_DAYS:
             return t
@@ -1198,7 +1237,7 @@ def _match_installment_parent(existing: list[Transaction], r: dict) -> Transacti
     for t in existing:
         if (t.installment_total != y or not t.installment_number
                 or normalize_description(t.description) != norm
-                or abs(Decimal(t.amount) - amount) > INSTALLMENT_AMOUNT_TOL):
+                or abs(Decimal(t.amount) - amount) > _installment_tol(r["installment_total"])):
             continue
         t_original = tx_svc.add_months(t.event_date, -(t.installment_number - 1))
         if abs((t_original - original).days) > INSTALLMENT_DATE_TOL_DAYS:
@@ -1213,6 +1252,16 @@ def _match_installment_parent(existing: list[Transaction], r: dict) -> Transacti
 
 
 POSSIBLE_DUP_DAYS = 2
+
+
+_WORD = re.compile(r"[A-Z]{3,}")
+
+
+def _shares_word(a: str | None, b: str | None) -> bool:
+    """Alguma palavra (≥3 letras) em comum entre duas descrições."""
+    wa = set(_WORD.findall(normalize_description(a or "").upper()))
+    wb = set(_WORD.findall(normalize_description(b or "").upper()))
+    return bool(wa & wb)
 
 
 def _match_possible_duplicate(
@@ -1756,6 +1805,13 @@ def apply_bank_import(
                 tx = db.get(Transaction, r["invoice_payment"]["payment_transaction"]["transaction_id"])
             else:
                 tx = db.get(Transaction, r["duplicate"]["transaction_id"])
+            if is_projected(tx) and Decimal(tx.amount) != Decimal(r["amount"]):
+                # Parcela prevista confirmada pela fatura real: vale o valor do
+                # documento (a prevista foi copiada da 1ª, que leva o resto).
+                try:
+                    tx_svc.update_transaction(db, tx, {"amount": Decimal(r["amount"])}, user_id=user_id)
+                except (tx_svc.TransactionError, tx_svc.TransactionConflict) as exc:
+                    raise BankImportError(f"{r['description']}: {exc}")
             _mark_reconciled(tx, job, user_id)
             out.reconciled.append(tx.id)
             if r.get("future_installments"):

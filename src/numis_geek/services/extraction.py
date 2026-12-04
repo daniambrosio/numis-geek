@@ -2598,6 +2598,15 @@ def _confirm_bank_import(
     )
     if res.rowcount != 1:
         raise ExtractionConflict("Import já aplicado (ou sendo aplicado em outra aba).")
+    # Audit 2026-12-04: o mesmo arquivo nunca é aplicado em duas contas/cartões.
+    sibling = db.query(ExtractionJob.id).filter(
+        ExtractionJob.attachment_id == job.attachment_id,
+        ExtractionJob.id != job.id,
+        ExtractionJob.status == ExtractionStatus.CONFIRMED,
+        (ExtractionJob.checking_account_id.isnot(None)) | (ExtractionJob.credit_card_account_id.isnot(None)),
+    ).first()
+    if sibling is not None:
+        raise ExtractionConflict("Esse arquivo já foi importado em outra conta/cartão.")
     job.status = ExtractionStatus.CONFIRMED
     job.confirmed_at = now
     job.confirmed_by = user_id

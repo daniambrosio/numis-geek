@@ -690,6 +690,14 @@ def route_file(
         )
         if pending is not None:
             job = pending
+        elif any(j.status == ExtractionStatus.EXTRACTED and (j.checking_account_id or j.credit_card_account_id)
+                 for j in jobs):
+            # Audit 2026-12-04: mesma regra do upload direto — revisão pendente
+            # em outra conta/cartão segura o arquivo (senão entra nas duas).
+            raise HTTPException(
+                status_code=409,
+                detail="Esse arquivo está aguardando revisão em outra conta/cartão. Descarte a revisão lá antes.",
+            )
         att.doc_type = _IMPORT_DOC[tt]
 
     files_service.add_link(
