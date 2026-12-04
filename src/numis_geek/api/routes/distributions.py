@@ -247,6 +247,16 @@ def _resolve_asset(
     return asset
 
 
+def _distribution_fx(db: Session, currency: Currency, event_date, client_value) -> Decimal:
+    """Convenção Distribution: fx_rate é MULTIPLICADOR pra BRL — 1.0 quando o
+    provento já está em reais, PTAX do dia só pra USD. O form gravava PTAX em
+    provento BRL e a tela de Proventos (net × fx_rate) contava ~5× (feedback
+    2026-12-03, recompensas Coinbase em R$)."""
+    if currency != Currency.USD:
+        return Decimal("1")
+    return resolve_fx_rate(db, event_date, client_value=client_value)
+
+
 def _compute_net(body: DistributionRequest) -> Decimal:
     if body.net_amount is not None:
         return body.net_amount
@@ -578,7 +588,7 @@ def create_distribution(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Distribution currency must match asset's ({asset.currency.value}).",
         )
-    fx_rate = resolve_fx_rate(db, body.event_date, client_value=body.fx_rate)
+    fx_rate = _distribution_fx(db, currency, body.event_date, body.fx_rate)
     net = _compute_net(body)
 
     now = datetime.now(timezone.utc)
@@ -635,7 +645,7 @@ def update_distribution(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Distribution currency must match asset's ({asset.currency.value}).",
         )
-    fx_rate = resolve_fx_rate(db, body.event_date, client_value=body.fx_rate)
+    fx_rate = _distribution_fx(db, currency, body.event_date, body.fx_rate)
     net = _compute_net(body)
 
     before = audit_snapshot(d, _TRACKED_FIELDS)
