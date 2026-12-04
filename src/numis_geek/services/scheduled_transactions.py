@@ -682,6 +682,16 @@ def learn_amount_from_payment(
     if paid <= 0 or paid == to_cents(occ.amount):
         return None
     rule = db.get(RecurrenceRule, occ.recurrence_rule_id)
+    # Audit 2026-12-04: só o pagamento mais recente ensina. Extrato em ordem
+    # decrescente (Wise, Itaú web) quitaria maio e depois abril — abril não
+    # pode desfazer o valor que maio acabou de ensinar.
+    newer_paid = db.query(ScheduledTransaction.id).filter(
+        ScheduledTransaction.recurrence_rule_id == rule.id,
+        ScheduledTransaction.status == ScheduledStatus.PAID,
+        ScheduledTransaction.due_date > occ.due_date,
+    ).first()
+    if newer_paid is not None:
+        return None
     old = to_cents(rule.amount)
     rule.amount = paid
     rule.updated_by = user_id

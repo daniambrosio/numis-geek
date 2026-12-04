@@ -165,15 +165,18 @@ def _import(
     ).order_by(Attachment.uploaded_at).all()
     for a in prior:
         import_links = [l for l in a.links if l.target_type in _IMPORT_SOURCES]
-        if not import_links:
+        jobs = db.query(ExtractionJob).filter(ExtractionJob.attachment_id == a.id).order_by(
+            ExtractionJob.created_at.desc(),
+        ).all()
+        # Audit 2026-12-04: o job CONFIRMED vale mesmo se o vínculo de import
+        # foi tirado em Arquivos — senão o mesmo extrato entra em outra conta.
+        done = next((j for j in jobs if j.status == ExtractionStatus.CONFIRMED
+                     and (j.checking_account_id or j.credit_card_account_id)), None)
+        if not import_links and done is None:
             # Spec 86 — o mesmo arquivo já existe (ex.: subido na caixa de
             # entrada ou anexado numa transação): reaproveita, sem duplicar.
             att = a
             break
-        jobs = db.query(ExtractionJob).filter(ExtractionJob.attachment_id == a.id).order_by(
-            ExtractionJob.created_at.desc(),
-        ).all()
-        done = next((j for j in jobs if j.status == ExtractionStatus.CONFIRMED), None)
         if done is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
