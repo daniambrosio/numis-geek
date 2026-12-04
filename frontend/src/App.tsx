@@ -28,6 +28,7 @@ import CreditCards from './pages/CreditCards'
 import CreditCardDetail from './pages/CreditCardDetail'
 import Invoices from './pages/Invoices'
 import Transactions from './pages/Transactions'
+import Expenses from './pages/Expenses'
 import ScheduledTransactions from './pages/ScheduledTransactions'
 import AccountDetail from './pages/AccountDetail'
 import { applyTheme, getTheme } from './lib/theme'
@@ -63,6 +64,7 @@ export default function App() {
 
         {/* Caixa & Cartões */}
         <Route path="/transactions" element={<PrivateRoute><Transactions /></PrivateRoute>} />
+        <Route path="/expenses" element={<PrivateRoute><Expenses /></PrivateRoute>} />
         <Route path="/scheduled-transactions" element={<PrivateRoute><ScheduledTransactions /></PrivateRoute>} />
         <Route path="/credit-cards" element={<PrivateRoute><CreditCards /></PrivateRoute>} />
         <Route path="/credit-cards/:id" element={<PrivateRoute><CreditCardDetail /></PrivateRoute>} />
@@ -82,6 +84,7 @@ export default function App() {
         <Route path="/lancamentos" element={<Navigate to="/asset-movements" replace />} />
         <Route path="/proventos" element={<Navigate to="/distributions" replace />} />
         <Route path="/movimentacoes" element={<Navigate to="/transactions" replace />} />
+        <Route path="/despesas" element={<Navigate to="/expenses" replace />} />
         <Route path="/cartoes" element={<Navigate to="/credit-cards" replace />} />
         <Route path="/faturas" element={<Navigate to="/invoices" replace />} />
         <Route path="/orcamento" element={<Navigate to="/budget" replace />} />

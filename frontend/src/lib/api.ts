@@ -382,8 +382,62 @@ export interface TransactionFilters {
   invoice_id?: string
   extraction_job_id?: string
   search?: string
+  /** Spec 74 — sem subcategoria, fora pagamento de fatura e transferência. */
+  uncategorized?: boolean
   page?: number
   page_size?: number
+}
+
+// ── Spec 74 — despesas ─────────────────────────────────────────────────────
+
+export interface ExpenseCategoryRow {
+  /** null = "Sem categoria" */
+  category_id: string | null
+  name: string | null
+  color: string | null
+  expense: MoneyPair
+  income: MoneyPair
+  count: number
+  /** só em by_subcategory */
+  parent_id?: string | null
+  kind?: 'EXPENSE' | 'INCOME' | null
+  /** só em top_categories_12m */
+  avg_monthly?: MoneyPair
+}
+
+export interface ExpenseMonth {
+  ym: string
+  is_partial: boolean
+  in_average: boolean
+  expense: MoneyPair
+  income: MoneyPair
+  net: MoneyPair
+  uncategorized: MoneyPair
+  uncategorized_count: number
+  uncategorized_pct: number
+  by_category: ExpenseCategoryRow[]
+  by_subcategory: ExpenseCategoryRow[]
+}
+
+export interface ExpensePartyRow {
+  party_id: string
+  name: string | null
+  count: number
+  total: MoneyPair
+  avg_monthly: MoneyPair
+}
+
+export interface ExpenseSummaryOut {
+  as_of: string
+  /** meses fechados que entram na média (≤ 12; desde o 1º mês com movimento) */
+  avg_months: number
+  avg_monthly_expense_12m: MoneyPair
+  avg_monthly_income_12m: MoneyPair
+  avg_monthly_net_12m: MoneyPair
+  /** 13 entradas: 12 fechados + mês corrente (parcial) */
+  months: ExpenseMonth[]
+  top_categories_12m: ExpenseCategoryRow[]
+  top_parties_12m: ExpensePartyRow[]
 }
 
 export interface TransactionCreatePayload {
@@ -459,6 +513,7 @@ function txQuery(f: TransactionFilters): string {
   if (f.invoice_id) qs.set('invoice_id', f.invoice_id)
   if (f.extraction_job_id) qs.set('extraction_job_id', f.extraction_job_id)
   if (f.search) qs.set('search', f.search)
+  if (f.uncategorized) qs.set('uncategorized', 'true')
   if (f.page && f.page > 1) qs.set('page', String(f.page))
   if (f.page_size) qs.set('page_size', String(f.page_size))
   const s = qs.toString()
@@ -1432,6 +1487,9 @@ export const api = {
     request<TransactionListOut>(`/transactions${txQuery({ page_size: 500, ...f })}`),
   transactionSummary: (f: TransactionFilters = {}) =>
     request<TransactionSummaryOut>(`/transactions/summary${txQuery(f)}`),
+
+  // ── Spec 74 — despesas ─────────────────────────────────────────────────────
+  expensesSummary: () => request<ExpenseSummaryOut>('/expenses/summary'),
   createTransaction: (data: TransactionCreatePayload) =>
     request<TransactionOut[]>('/transactions', { method: 'POST', body: JSON.stringify(data) }),
   updateTransaction: (id: string, data: TransactionUpdatePayload) =>

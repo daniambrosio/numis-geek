@@ -438,6 +438,22 @@ describe('Transactions — rastreabilidade do import (spec 71)', () => {
   })
 })
 
+describe('Transactions — filtro "sem categoria" (spec 74)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('?uncategorized=1&from=… vem do badge de /expenses e pode ser limpo', async () => {
+    const list = mockBase([tx({ id: 't1' })])
+    renderPage('/transactions?uncategorized=1&from=2025-12-01')
+    const m = await mainReady()
+    await waitFor(() => expect(m.getByTestId('uncategorized-filter')).toBeInTheDocument())
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ uncategorized: true, from: '2025-12-01' })))
+    fireEvent.click(m.getByRole('button', { name: 'limpar filtro' }))
+    await waitFor(() => expect(m.queryByTestId('uncategorized-filter')).not.toBeInTheDocument())
+  })
+})
+
 describe('Transactions — Importar arquivo (spec 71)', () => {
   const job: StatementImportOut = {
     id: 'job-v', status: 'EXTRACTED', source_hint: 'CARD_INVOICE', attachment_id: 'att-v',

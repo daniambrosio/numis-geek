@@ -372,8 +372,19 @@ def _filtered(
     invoice_id: str | None = None,
     extraction_job_id: str | None = None,
     include_assets: bool = False,
+    uncategorized: bool = False,
 ):
     q = db.query(Transaction).filter(Transaction.workspace_id == ws)
+    if uncategorized:
+        # Spec 74 — mesmo critério do badge "X% sem categoria" do /expenses:
+        # sem subcategoria (vazia ou apontando pra raiz), fora pagamento de
+        # fatura e perna de transferência (essas nunca precisam de categoria).
+        root_ids = db.query(Category.id).filter(Category.workspace_id == ws, Category.parent_id.is_(None))
+        q = q.filter(
+            or_(Transaction.category_id.is_(None), Transaction.category_id.in_(root_ids)),
+            Transaction.paid_invoice_id.is_(None),
+            Transaction.transfer_group_id.is_(None),
+        )
     if date_from:
         q = q.filter(Transaction.event_date >= date_from)
     if date_to:
@@ -423,6 +434,7 @@ def list_transactions(
     extraction_job_id: str | None = Query(default=None),
     search: str | None = Query(default=None),
     reconciled: bool | None = Query(default=None),
+    uncategorized: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=500),
     workspace_id: str | None = Query(default=None),
@@ -434,7 +446,7 @@ def list_transactions(
         db, ws, date_from=date_from, date_to=date_to, account_ids=account_id, card_ids=card_id,
         category_ids=category_id, party_id=party_id, tag_id=tag_id, search=search,
         reconciled=reconciled, invoice_id=invoice_id, extraction_job_id=extraction_job_id,
-        include_assets=asset_source,
+        include_assets=asset_source, uncategorized=uncategorized,
     )
     total = q.count()
     rows = (
@@ -456,6 +468,7 @@ def summary(
     category_id: list[str] | None = Query(default=None),
     party_id: str | None = Query(default=None),
     search: str | None = Query(default=None),
+    uncategorized: bool = Query(default=False),
     workspace_id: str | None = Query(default=None),
     db: Session = Depends(get_db, scope="function"),
     current_user: UserContext = Depends(get_current_user),
@@ -469,7 +482,7 @@ def summary(
         db, ws, date_from=date_from, date_to=min(date_to, today) if date_to else today,
         account_ids=account_id, card_ids=card_id, category_ids=category_id,
         party_id=party_id, tag_id=None, search=search, reconciled=None,
-        include_assets=asset_source,
+        include_assets=asset_source, uncategorized=uncategorized,
     )
     sub = q.with_entities(
         Transaction.amount_brl, Transaction.amount_usd, Transaction.is_reconciled,

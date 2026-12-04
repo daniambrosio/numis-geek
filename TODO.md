@@ -116,6 +116,16 @@ item concluído ou dropado sai daqui e vai pro `TODO-done.md` (com data).
   (CreditCards, CreditCardDetail com "Fechar fatura", Categories, Parties), badge de
   contagem de Cartões/Faturas no sidebar e spec 68 atualizada com o 4b014a6.
 
+## Despesas e orçamento
+
+- [ ] `[user]` **Spec 74 (Despesas) — depois do deploy:** abrir `/expenses` e conferir a despesa média
+  contra o que você espera (hoje a média usa só os meses desde o 1º import); clicar no badge
+  "sem categoria" e categorizar o que aparecer (resgates/aplicações vão em Transferências).
+  Depois conferir os relatórios de `/categories` e `/parties`. Se bater, a spec vira Done.
+- [ ] `[claude]` **Spec de Orçamento (`/budget`, feature 13)** — não existe ainda. Entrevistar o user
+  (metas por categoria-raiz ou sub? valor fixo ou % da receita? meta anual com quebra mensal?)
+  e escrever a spec; reaproveita `services/expenses.py`. Vem antes da 75.
+
 ## Backlog (sem pressa)
 
 - [ ] `[claude]` **Anexar boleto em Contas a Pagar/Receber** (e "conta a pagar" como destino na caixa
